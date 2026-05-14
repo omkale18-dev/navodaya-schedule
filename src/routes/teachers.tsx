@@ -53,8 +53,11 @@ function TeachersPage() {
   const save = useMutation({
     mutationFn: async (t: Partial<Teacher>) => {
       const payload = {
-        code: t.code, full_name: t.full_name, designation: t.designation,
-        category: t.category as any, subject: t.subject,
+        code: t.code ?? "",
+        full_name: t.full_name ?? "",
+        designation: t.designation ?? "",
+        category: (t.category ?? "TGT") as any,
+        subject: t.subject ?? "",
         max_main_periods: Number(t.max_main_periods) || 0,
         max_remedial: Number(t.max_remedial) || 0,
         max_evening: Number(t.max_evening) || 0,
