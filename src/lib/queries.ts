@@ -45,3 +45,29 @@ export const classSubjectsQuery = queryOptions({
     return data;
   },
 });
+
+export const slotsQuery = (academicYearId: string | null) =>
+  queryOptions({
+    queryKey: ["timetable_slots", academicYearId],
+    enabled: !!academicYearId,
+    queryFn: async () => {
+      if (!academicYearId) return [];
+      const { data, error } = await supabase
+        .from("timetable_slots")
+        .select("*")
+        .eq("academic_year_id", academicYearId);
+      if (error) throw error;
+      return data;
+    },
+  });
+
+export async function getOrCreateActiveYear(): Promise<string> {
+  const { data: existing } = await supabase
+    .from("academic_years").select("*").eq("is_active", true).maybeSingle();
+  if (existing) return existing.id;
+  const label = `${new Date().getFullYear()}-${String((new Date().getFullYear() + 1) % 100).padStart(2, "0")}`;
+  const { data, error } = await supabase
+    .from("academic_years").insert({ year_label: label, is_active: true }).select().single();
+  if (error) throw error;
+  return data.id;
+}
