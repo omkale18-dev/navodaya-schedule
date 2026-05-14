@@ -7,7 +7,7 @@ export const PERIODS_PER_DAY = 8;
 export const TOTAL_SLOTS = DAYS.length * PERIODS_PER_DAY; // 48
 
 export type Teacher = {
-  id: string; code: string; full_name: string; subject: string;
+  id: string; code: string; full_name: string; subject: string; designation: string;
   category: string; max_main_periods: number; max_remedial: number; max_evening: number;
 };
 export type ClassRow = {
