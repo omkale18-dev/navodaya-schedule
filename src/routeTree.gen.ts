@@ -13,6 +13,9 @@ import { Route as WorkloadRouteImport } from './routes/workload'
 import { Route as TimetableRouteImport } from './routes/timetable'
 import { Route as TeachersRouteImport } from './routes/teachers'
 import { Route as SubjectsRouteImport } from './routes/subjects'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as LoginRouteImport } from './routes/login'
+import { Route as ImportRouteImport } from './routes/import'
 import { Route as GenerateRouteImport } from './routes/generate'
 import { Route as ExportRouteImport } from './routes/export'
 import { Route as ClassesRouteImport } from './routes/classes'
@@ -36,6 +39,21 @@ const TeachersRoute = TeachersRouteImport.update({
 const SubjectsRoute = SubjectsRouteImport.update({
   id: '/subjects',
   path: '/subjects',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ImportRoute = ImportRouteImport.update({
+  id: '/import',
+  path: '/import',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GenerateRoute = GenerateRouteImport.update({
@@ -64,6 +82,9 @@ export interface FileRoutesByFullPath {
   '/classes': typeof ClassesRoute
   '/export': typeof ExportRoute
   '/generate': typeof GenerateRoute
+  '/import': typeof ImportRoute
+  '/login': typeof LoginRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/subjects': typeof SubjectsRoute
   '/teachers': typeof TeachersRoute
   '/timetable': typeof TimetableRoute
@@ -74,6 +95,9 @@ export interface FileRoutesByTo {
   '/classes': typeof ClassesRoute
   '/export': typeof ExportRoute
   '/generate': typeof GenerateRoute
+  '/import': typeof ImportRoute
+  '/login': typeof LoginRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/subjects': typeof SubjectsRoute
   '/teachers': typeof TeachersRoute
   '/timetable': typeof TimetableRoute
@@ -85,6 +109,9 @@ export interface FileRoutesById {
   '/classes': typeof ClassesRoute
   '/export': typeof ExportRoute
   '/generate': typeof GenerateRoute
+  '/import': typeof ImportRoute
+  '/login': typeof LoginRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/subjects': typeof SubjectsRoute
   '/teachers': typeof TeachersRoute
   '/timetable': typeof TimetableRoute
@@ -97,6 +124,9 @@ export interface FileRouteTypes {
     | '/classes'
     | '/export'
     | '/generate'
+    | '/import'
+    | '/login'
+    | '/reset-password'
     | '/subjects'
     | '/teachers'
     | '/timetable'
@@ -107,6 +137,9 @@ export interface FileRouteTypes {
     | '/classes'
     | '/export'
     | '/generate'
+    | '/import'
+    | '/login'
+    | '/reset-password'
     | '/subjects'
     | '/teachers'
     | '/timetable'
@@ -117,6 +150,9 @@ export interface FileRouteTypes {
     | '/classes'
     | '/export'
     | '/generate'
+    | '/import'
+    | '/login'
+    | '/reset-password'
     | '/subjects'
     | '/teachers'
     | '/timetable'
@@ -128,6 +164,9 @@ export interface RootRouteChildren {
   ClassesRoute: typeof ClassesRoute
   ExportRoute: typeof ExportRoute
   GenerateRoute: typeof GenerateRoute
+  ImportRoute: typeof ImportRoute
+  LoginRoute: typeof LoginRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
   SubjectsRoute: typeof SubjectsRoute
   TeachersRoute: typeof TeachersRoute
   TimetableRoute: typeof TimetableRoute
@@ -162,6 +201,27 @@ declare module '@tanstack/react-router' {
       path: '/subjects'
       fullPath: '/subjects'
       preLoaderRoute: typeof SubjectsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/import': {
+      id: '/import'
+      path: '/import'
+      fullPath: '/import'
+      preLoaderRoute: typeof ImportRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/generate': {
@@ -200,6 +260,9 @@ const rootRouteChildren: RootRouteChildren = {
   ClassesRoute: ClassesRoute,
   ExportRoute: ExportRoute,
   GenerateRoute: GenerateRoute,
+  ImportRoute: ImportRoute,
+  LoginRoute: LoginRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
   SubjectsRoute: SubjectsRoute,
   TeachersRoute: TeachersRoute,
   TimetableRoute: TimetableRoute,

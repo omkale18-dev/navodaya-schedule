@@ -6,15 +6,25 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useState } from "react";
 import { Pencil, Trash2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogTrigger,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from "@/components/ui/select";
 
 export const Route = createFileRoute("/teachers")({
@@ -23,14 +33,32 @@ export const Route = createFileRoute("/teachers")({
 });
 
 type Teacher = {
-  id: string; serial_no: number | null; code: string; full_name: string;
-  designation: string; category: string; subject: string;
-  max_main_periods: number; max_remedial: number; max_evening: number; is_active: boolean;
+  id: string;
+  serial_no: number | null;
+  code: string;
+  full_name: string;
+  designation: string;
+  category: "TGT" | "PGT" | "Special" | "Admin";
+  subject: string;
+  max_main_periods: number;
+  max_remedial: number;
+  max_evening: number;
+  is_active: boolean;
+  notes: string | null;
 };
 
-const empty: Partial<Teacher> = {
-  code: "", full_name: "", designation: "", category: "TGT",
-  subject: "", max_main_periods: 24, max_remedial: 0, max_evening: 0, is_active: true,
+const emptyTeacher: Partial<Teacher> = {
+  serial_no: null,
+  code: "",
+  full_name: "",
+  designation: "",
+  category: "TGT",
+  subject: "",
+  max_main_periods: 24,
+  max_remedial: 0,
+  max_evening: 0,
+  is_active: true,
+  notes: "",
 };
 
 function TeachersPage() {
@@ -52,16 +80,25 @@ function TeachersPage() {
 
   const save = useMutation({
     mutationFn: async (t: Partial<Teacher>) => {
+      const code = (t.code ?? "").trim().toUpperCase();
+      const fullName = (t.full_name ?? "").trim();
+      const designation = (t.designation ?? "").trim();
+      const subject = (t.subject ?? "").trim();
+      if (!code || !fullName || !designation || !subject) {
+        throw new Error("Code, name, designation, and subject are required.");
+      }
       const payload = {
-        code: t.code ?? "",
-        full_name: t.full_name ?? "",
-        designation: t.designation ?? "",
-        category: (t.category ?? "TGT") as any,
-        subject: t.subject ?? "",
+        serial_no: t.serial_no === null || t.serial_no === undefined ? null : Number(t.serial_no),
+        code,
+        full_name: fullName,
+        designation,
+        category: (t.category ?? "TGT") as Teacher["category"],
+        subject,
         max_main_periods: Number(t.max_main_periods) || 0,
         max_remedial: Number(t.max_remedial) || 0,
         max_evening: Number(t.max_evening) || 0,
         is_active: t.is_active ?? true,
+        notes: (t.notes ?? "").trim() || null,
       };
       if (t.id) {
         const { error } = await supabase.from("teachers").update(payload).eq("id", t.id);
@@ -74,6 +111,7 @@ function TeachersPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["teachers"] });
       setOpen(false);
+      setEditing(null);
       toast.success("Teacher saved");
     },
     onError: (e: Error) => toast.error(e.message),
@@ -93,22 +131,37 @@ function TeachersPage() {
 
   return (
     <div className="p-8 max-w-7xl mx-auto">
-      <header className="mb-6 flex items-center justify-between">
+      <header className="mb-6 flex items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Teachers</h1>
           <p className="text-muted-foreground mt-1">{teachers.length} staff members</p>
         </div>
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog
+          open={open}
+          onOpenChange={(value) => {
+            setOpen(value);
+            if (!value) setEditing(null);
+          }}
+        >
           <DialogTrigger asChild>
-            <Button onClick={() => setEditing(empty)}><Plus className="h-4 w-4 mr-1" />Add Teacher</Button>
+            <Button onClick={() => setEditing(emptyTeacher)}>
+              <Plus className="h-4 w-4 mr-1" />
+              Add Teacher
+            </Button>
           </DialogTrigger>
-          <TeacherDialog editing={editing} setEditing={setEditing} onSave={(t) => save.mutate(t)} saving={save.isPending} />
+          <TeacherDialog
+            editing={editing}
+            setEditing={setEditing}
+            onSave={(t) => save.mutate(t)}
+            saving={save.isPending}
+          />
         </Dialog>
       </header>
 
       <Input
         placeholder="Search by name, code, designation, subject..."
-        value={search} onChange={(e) => setSearch(e.target.value)}
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
         className="mb-4 max-w-md"
       />
 
@@ -123,6 +176,7 @@ function TeachersPage() {
                 <th className="px-3 py-2">Designation</th>
                 <th className="px-3 py-2">Subject</th>
                 <th className="px-3 py-2">Cat.</th>
+                <th className="px-3 py-2">Status</th>
                 <th className="px-3 py-2 text-right">Max</th>
                 <th className="px-3 py-2 text-right">Rem.</th>
                 <th className="px-3 py-2 text-right">Eve.</th>
@@ -137,18 +191,38 @@ function TeachersPage() {
                   <td className="px-3 py-2">{t.full_name}</td>
                   <td className="px-3 py-2 text-muted-foreground">{t.designation}</td>
                   <td className="px-3 py-2">{t.subject}</td>
-                  <td className="px-3 py-2"><Badge variant="secondary">{t.category}</Badge></td>
+                  <td className="px-3 py-2">
+                    <Badge variant="secondary">{t.category}</Badge>
+                  </td>
+                  <td className="px-3 py-2">
+                    <Badge variant={t.is_active ? "default" : "outline"}>
+                      {t.is_active ? "Active" : "Inactive"}
+                    </Badge>
+                  </td>
                   <td className="px-3 py-2 text-right tabular-nums">{t.max_main_periods}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{t.max_remedial}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{t.max_evening}</td>
                   <td className="px-3 py-2">
                     <div className="flex gap-1 justify-end">
-                      <Button size="icon" variant="ghost" onClick={() => { setEditing(t); setOpen(true); }}>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => {
+                          setEditing(t);
+                          setOpen(true);
+                        }}
+                        aria-label={`Edit ${t.full_name}`}
+                      >
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button size="icon" variant="ghost" onClick={() => {
-                        if (confirm(`Delete ${t.full_name}?`)) remove.mutate(t.id);
-                      }}>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => {
+                          if (confirm(`Delete ${t.full_name}?`)) remove.mutate(t.id);
+                        }}
+                        aria-label={`Delete ${t.full_name}`}
+                      >
                         <Trash2 className="h-3.5 w-3.5 text-destructive" />
                       </Button>
                     </div>
@@ -164,7 +238,10 @@ function TeachersPage() {
 }
 
 function TeacherDialog({
-  editing, setEditing, onSave, saving,
+  editing,
+  setEditing,
+  onSave,
+  saving,
 }: {
   editing: Partial<Teacher> | null;
   setEditing: (t: Partial<Teacher> | null) => void;
@@ -172,18 +249,37 @@ function TeacherDialog({
   saving: boolean;
 }) {
   if (!editing) return null;
-  const set = (k: keyof Teacher, v: any) => setEditing({ ...editing, [k]: v });
+  const set = <K extends keyof Teacher>(k: K, v: Teacher[K]) => setEditing({ ...editing, [k]: v });
   return (
-    <DialogContent className="max-w-lg">
+    <DialogContent className="max-w-2xl">
       <DialogHeader>
         <DialogTitle>{editing.id ? "Edit Teacher" : "Add Teacher"}</DialogTitle>
       </DialogHeader>
       <div className="grid grid-cols-2 gap-3">
-        <div><Label>Code</Label><Input value={editing.code ?? ""} onChange={(e) => set("code", e.target.value.toUpperCase())} /></div>
+        <div>
+          <Label>Serial No.</Label>
+          <Input
+            type="number"
+            value={editing.serial_no ?? ""}
+            onChange={(e) => set("serial_no", e.target.value ? Number(e.target.value) : null)}
+          />
+        </div>
+        <div>
+          <Label>Code</Label>
+          <Input
+            value={editing.code ?? ""}
+            onChange={(e) => set("code", e.target.value.toUpperCase())}
+          />
+        </div>
         <div>
           <Label>Category</Label>
-          <Select value={editing.category} onValueChange={(v) => set("category", v)}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
+          <Select
+            value={editing.category ?? "TGT"}
+            onValueChange={(v) => set("category", v as Teacher["category"])}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
               <SelectItem value="TGT">TGT</SelectItem>
               <SelectItem value="PGT">PGT</SelectItem>
@@ -192,15 +288,68 @@ function TeacherDialog({
             </SelectContent>
           </Select>
         </div>
-        <div className="col-span-2"><Label>Full Name</Label><Input value={editing.full_name ?? ""} onChange={(e) => set("full_name", e.target.value)} /></div>
-        <div><Label>Designation</Label><Input value={editing.designation ?? ""} onChange={(e) => set("designation", e.target.value)} /></div>
-        <div><Label>Subject</Label><Input value={editing.subject ?? ""} onChange={(e) => set("subject", e.target.value)} /></div>
-        <div><Label>Max Periods</Label><Input type="number" value={editing.max_main_periods ?? 0} onChange={(e) => set("max_main_periods", e.target.value)} /></div>
-        <div><Label>Remedial</Label><Input type="number" value={editing.max_remedial ?? 0} onChange={(e) => set("max_remedial", e.target.value)} /></div>
-        <div><Label>Evening</Label><Input type="number" value={editing.max_evening ?? 0} onChange={(e) => set("max_evening", e.target.value)} /></div>
+        <div className="flex items-end gap-2 pb-2">
+          <Checkbox
+            checked={editing.is_active ?? true}
+            onCheckedChange={(value) => set("is_active", value === true)}
+            id="teacher-active"
+          />
+          <Label htmlFor="teacher-active">Active teacher</Label>
+        </div>
+        <div className="col-span-2">
+          <Label>Full Name</Label>
+          <Input
+            value={editing.full_name ?? ""}
+            onChange={(e) => set("full_name", e.target.value)}
+          />
+        </div>
+        <div>
+          <Label>Designation</Label>
+          <Input
+            value={editing.designation ?? ""}
+            onChange={(e) => set("designation", e.target.value)}
+          />
+        </div>
+        <div>
+          <Label>Subject</Label>
+          <Input value={editing.subject ?? ""} onChange={(e) => set("subject", e.target.value)} />
+        </div>
+        <div>
+          <Label>Max Main Periods</Label>
+          <Input
+            type="number"
+            min={0}
+            value={editing.max_main_periods ?? 0}
+            onChange={(e) => set("max_main_periods", Number(e.target.value))}
+          />
+        </div>
+        <div>
+          <Label>Max Remedial</Label>
+          <Input
+            type="number"
+            min={0}
+            value={editing.max_remedial ?? 0}
+            onChange={(e) => set("max_remedial", Number(e.target.value))}
+          />
+        </div>
+        <div>
+          <Label>Max Evening</Label>
+          <Input
+            type="number"
+            min={0}
+            value={editing.max_evening ?? 0}
+            onChange={(e) => set("max_evening", Number(e.target.value))}
+          />
+        </div>
+        <div>
+          <Label>Notes</Label>
+          <Input value={editing.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
+        </div>
       </div>
       <DialogFooter>
-        <Button onClick={() => onSave(editing)} disabled={saving}>{saving ? "Saving..." : "Save"}</Button>
+        <Button onClick={() => onSave(editing)} disabled={saving}>
+          {saving ? "Saving..." : "Save"}
+        </Button>
       </DialogFooter>
     </DialogContent>
   );

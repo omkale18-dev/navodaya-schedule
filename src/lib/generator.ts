@@ -7,39 +7,105 @@ export const PERIODS_PER_DAY = 8;
 export const TOTAL_SLOTS = DAYS.length * PERIODS_PER_DAY; // 48
 
 export type Teacher = {
-  id: string; code: string; full_name: string; subject: string; designation: string;
-  category: string; max_main_periods: number; max_remedial: number; max_evening: number;
+  id: string;
+  code: string;
+  full_name: string;
+  subject: string;
+  designation: string;
+  category: string;
+  max_main_periods: number;
+  max_remedial: number;
+  max_evening: number;
 };
 export type ClassRow = {
-  id: string; name: string; group_type: "Junior" | "Middle" | "Senior"; stream: string; display_order: number;
+  id: string;
+  name: string;
+  group_type: "Junior" | "Middle" | "Senior";
+  stream: string;
+  display_order: number;
 };
 export type Subject = {
-  id: string; name: string; subject_type: string; applicable_groups: string[];
+  id: string;
+  name: string;
+  subject_type: string;
+  applicable_groups: string[];
+};
+export type ClassSubject = {
+  class_id: string;
+  subject_id: string;
+  teacher_id: string | null;
+  parallel_teacher_id?: string | null;
+  periods_per_week: number;
 };
 
 // Curriculum: periods/week per group. Adjusted to total 48.
 const CURRICULUM: Record<string, Record<string, number>> = {
   Junior: {
-    English: 6, Hindi: 5, Marathi: 4, Mathematics: 6, Science: 6, "Social Science": 5,
-    Computer: 2, Art: 2, Music: 2, PE: 3, Library: 1, SUPW: 1, German: 2, "Skill/IT": 1, Yoga: 0, "Health Check": 2,
+    English: 6,
+    Hindi: 5,
+    Marathi: 4,
+    Mathematics: 6,
+    Science: 6,
+    "Social Science": 5,
+    Computer: 2,
+    Art: 2,
+    Music: 2,
+    PE: 3,
+    Library: 1,
+    SUPW: 1,
+    German: 2,
+    "Skill/IT": 1,
+    Yoga: 0,
+    "Health Check": 2,
   },
   Middle: {
-    English: 6, Hindi: 4, Mathematics: 6, Science: 0, Physics: 3, Chemistry: 3, Biology: 3,
-    "Social Science": 5, Economics: 2, Computer: 2, Art: 2, Music: 2, PE: 3, Library: 1,
-    SUPW: 1, Agriculture: 1, "Health Check": 2, Counseling: 2,
+    English: 6,
+    Hindi: 4,
+    Mathematics: 6,
+    Science: 0,
+    Physics: 3,
+    Chemistry: 3,
+    Biology: 3,
+    "Social Science": 5,
+    Economics: 2,
+    Computer: 2,
+    Art: 2,
+    Music: 2,
+    PE: 3,
+    Library: 1,
+    SUPW: 1,
+    Agriculture: 1,
+    "Health Check": 2,
+    Counseling: 2,
   },
   Senior: {
-    English: 6, Hindi: 4, Mathematics: 6, Physics: 5, Chemistry: 5, Biology: 4,
-    Economics: 4, Accountancy: 4, "Business Studies": 3, Computer: 2, Library: 1,
-    SUPW: 1, WE: 1, Yoga: 1, Counseling: 1,
+    English: 6,
+    Hindi: 4,
+    Mathematics: 6,
+    Physics: 5,
+    Chemistry: 5,
+    Biology: 4,
+    Economics: 4,
+    Accountancy: 4,
+    "Business Studies": 3,
+    Computer: 2,
+    Library: 1,
+    SUPW: 1,
+    WE: 1,
+    Yoga: 1,
+    Counseling: 1,
   },
 };
 
 export type SlotAssignment = {
-  class_id: string; day: Day; period_number: number;
-  subject_id: string | null; teacher_id: string | null;
+  class_id: string | null;
+  day: Day;
+  period_number: number;
+  subject_id: string | null;
+  teacher_id: string | null;
   slot_type: "main" | "remedial" | "evening";
-  is_break: boolean; notes?: string | null;
+  is_break: boolean;
+  notes?: string | null;
   parallel_teacher_id?: string | null;
 };
 
@@ -51,7 +117,9 @@ export type GenerateResult = {
 };
 
 function findTeacherForSubject(
-  subjectName: string, teachers: Teacher[], group: string,
+  subjectName: string,
+  teachers: Teacher[],
+  group: string,
 ): Teacher | null {
   const sLower = subjectName.toLowerCase();
   // Strict match: teacher.subject contains subject name
@@ -96,21 +164,52 @@ function findTeacherForSubject(
 
 // Build per-class queue of (subject, teacher) units
 function buildClassQueue(
-  cls: ClassRow, teachers: Teacher[], subjects: Subject[],
-): { units: { subject: Subject; teacher: Teacher | null; subject_name: string }[]; missing: string[] } {
-  const curr = CURRICULUM[cls.group_type] || {};
+  cls: ClassRow,
+  teachers: Teacher[],
+  subjects: Subject[],
+  classSubjects: ClassSubject[] = [],
+): {
+  units: { subject: Subject; teacher: Teacher | null; subject_name: string }[];
+  missing: string[];
+} {
   const units: { subject: Subject; teacher: Teacher | null; subject_name: string }[] = [];
   const missing: string[] = [];
-  let total = 0;
-  for (const [name, count] of Object.entries(curr)) {
+  const mapped = classSubjects.filter((row) => row.class_id === cls.id);
+  const entries =
+    mapped.length > 0
+      ? mapped.map((row) => {
+          const subject = subjects.find((s) => s.id === row.subject_id);
+          const teacher = row.teacher_id
+            ? (teachers.find((t) => t.id === row.teacher_id) ?? null)
+            : null;
+          return {
+            name: subject?.name ?? "Unknown",
+            count: row.periods_per_week,
+            subject,
+            teacher,
+            source: "mapping",
+          };
+        })
+      : Object.entries(CURRICULUM[cls.group_type] || {}).map(([name, count]) => ({
+          name,
+          count,
+          subject: subjects.find((s) => s.name === name),
+          teacher: null,
+          source: "curriculum",
+        }));
+
+  for (const entry of entries) {
+    const { name, count } = entry;
     if (count === 0) continue;
-    const subj = subjects.find((s) => s.name === name);
-    if (!subj) { missing.push(`Subject not found: ${name}`); continue; }
-    const teacher = findTeacherForSubject(name, teachers, cls.group_type);
+    const subj = entry.subject;
+    if (!subj) {
+      missing.push(`Subject not found: ${name}`);
+      continue;
+    }
+    const teacher = entry.teacher ?? findTeacherForSubject(name, teachers, cls.group_type);
     if (!teacher) missing.push(`No teacher for ${name} (${cls.name})`);
     for (let i = 0; i < count; i++) {
       units.push({ subject: subj, teacher, subject_name: name });
-      total++;
     }
   }
   // Pad / trim to 48
@@ -136,19 +235,22 @@ function shuffle<T>(arr: T[], rnd: () => number): T[] {
 // Simple seeded RNG
 function rng(seed: number) {
   let s = seed >>> 0;
-  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 0x100000000; };
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 0x100000000;
+  };
 }
 
 export function generateTimetable(
   classes: ClassRow[],
   teachers: Teacher[],
   subjects: Subject[],
-  opts: { seed?: number; attempts?: number } = {},
+  opts: { seed?: number; attempts?: number; classSubjects?: ClassSubject[] } = {},
 ): GenerateResult {
   const log: string[] = [];
   const queues = new Map<string, ReturnType<typeof buildClassQueue>>();
   for (const c of classes) {
-    const q = buildClassQueue(c, teachers, subjects);
+    const q = buildClassQueue(c, teachers, subjects, opts.classSubjects ?? []);
     queues.set(c.id, q);
     if (q.missing.length) log.push(`[${c.name}] ${q.missing.join("; ")}`);
   }
@@ -158,7 +260,10 @@ export function generateTimetable(
 
   for (let attempt = 0; attempt < attempts; attempt++) {
     const rnd = rng((opts.seed ?? 1) + attempt * 7919);
-    const remaining = new Map<string, { subject: Subject; teacher: Teacher | null; subject_name: string }[]>();
+    const remaining = new Map<
+      string,
+      { subject: Subject; teacher: Teacher | null; subject_name: string }[]
+    >();
     for (const [cid, q] of queues) remaining.set(cid, shuffle(q.units, rnd));
 
     const slots: SlotAssignment[] = [];
@@ -177,7 +282,8 @@ export function generateTimetable(
           const used = dayUse.get(cls.id)!;
           // Find a unit whose teacher isn't busy and subject not over daily cap (2)
           let idx = pool.findIndex(
-            (u) => u.teacher && !busyTeachers.has(u.teacher.id) && (used.get(u.subject_name) ?? 0) < 2,
+            (u) =>
+              u.teacher && !busyTeachers.has(u.teacher.id) && (used.get(u.subject_name) ?? 0) < 2,
           );
           if (idx === -1) {
             // Relax: ignore daily cap
@@ -191,9 +297,13 @@ export function generateTimetable(
           busyTeachers.add(u.teacher!.id);
           used.set(u.subject_name, (used.get(u.subject_name) ?? 0) + 1);
           slots.push({
-            class_id: cls.id, day, period_number: p,
-            subject_id: u.subject.id, teacher_id: u.teacher!.id,
-            slot_type: "main", is_break: false,
+            class_id: cls.id,
+            day,
+            period_number: p,
+            subject_id: u.subject.id,
+            teacher_id: u.teacher!.id,
+            slot_type: "main",
+            is_break: false,
           });
         }
       }
@@ -223,8 +333,13 @@ export function generateTimetable(
     for (const d of remedialDays) {
       if (used >= cap) break;
       slots.push({
-        class_id: null as any, day: d, period_number: 9,
-        subject_id: null, teacher_id: t.id, slot_type: "remedial", is_break: false,
+        class_id: null,
+        day: d,
+        period_number: 9,
+        subject_id: null,
+        teacher_id: t.id,
+        slot_type: "remedial",
+        is_break: false,
         notes: "Remedial",
       } as SlotAssignment);
       workload[t.id] ??= { main: 0, remedial: 0, evening: 0 };
@@ -245,8 +360,13 @@ export function generateTimetable(
       // rotate to balance
       eveTeachers.sort((a, b) => (evUsed.get(a.id) ?? 0) - (evUsed.get(b.id) ?? 0));
       slots.push({
-        class_id: cls.id, day: d, period_number: 10,
-        subject_id: null, teacher_id: t.id, slot_type: "evening", is_break: false,
+        class_id: cls.id,
+        day: d,
+        period_number: 10,
+        subject_id: null,
+        teacher_id: t.id,
+        slot_type: "evening",
+        is_break: false,
         notes: "Evening Study",
       });
       workload[t.id] ??= { main: 0, remedial: 0, evening: 0 };

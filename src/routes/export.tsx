@@ -27,9 +27,9 @@ function ExportPage() {
 
   const ready = activeYear && slots.length > 0;
 
-  function handleExcel() {
+  async function handleExcel() {
     try {
-      const blob = exportTimetableXlsx({
+      const blob = await exportTimetableXlsx({
         yearLabel: activeYear!.year_label,
         classes: classes as any, teachers: teachers as any, subjects: subjects as any,
         slots: slots as any,

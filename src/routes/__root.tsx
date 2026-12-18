@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
-  Outlet,
+  redirect,
   Link,
   createRootRouteWithContext,
   useRouter,
@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-router";
 import { AppLayout } from "@/components/AppLayout";
 import { Toaster } from "@/components/ui/sonner";
+import { getSchoolAccess } from "@/lib/auth";
 
 import appCss from "../styles.css?url";
 
@@ -45,7 +46,8 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
           This page didn't load
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Something went wrong on our end. You can try refreshing or head back home.
+          The database request could not be completed. Check your connection and school access, then
+          try again. No local copy was saved.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
@@ -70,6 +72,25 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  ssr: false,
+  beforeLoad: async ({ location }) => {
+    if (typeof window !== "undefined" && location.pathname !== "/reset-password") {
+      const fragment = new URLSearchParams(window.location.hash.slice(1));
+      if (fragment.get("type") === "recovery") {
+        throw redirect({ to: "/reset-password", hash: window.location.hash.slice(1) });
+      }
+    }
+    if (["/login", "/reset-password"].includes(location.pathname)) return { access: null };
+    const access = await getSchoolAccess();
+    if (!access) throw redirect({ to: "/login" });
+    if (
+      access.role !== "admin" &&
+      ["/teachers", "/classes", "/subjects", "/import", "/generate"].includes(location.pathname)
+    ) {
+      throw redirect({ to: "/" });
+    }
+    return { access };
+  },
   head: () => ({
     meta: [
       { charSet: "utf-8" },

@@ -1,5 +1,5 @@
 // 6-sheet Excel exporter for JNV Satara timetable
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
 import { DAYS, PERIODS_PER_DAY, type SlotAssignment, type Teacher, type ClassRow, type Subject } from "./generator";
 
 const SCHOOL_HEADER = [
@@ -137,8 +137,18 @@ function buildWorkload(input: ExportInput): any[][] {
   return aoaWithHeader("WORKLOAD SUMMARY", rows);
 }
 
-export function exportTimetableXlsx(input: ExportInput): Blob {
-  const wb = XLSX.utils.book_new();
+function createWorksheet(workbook: ExcelJS.Workbook, name: string, rows: any[][]) {
+  const worksheet = workbook.addWorksheet(name);
+  for (const row of rows) {
+    worksheet.addRow(row);
+  }
+  const maxColumns = rows.reduce((max, row) => Math.max(max, row.length), 0);
+  worksheet.columns = Array.from({ length: maxColumns }, () => ({ width: 16 }));
+  return worksheet;
+}
+
+export async function exportTimetableXlsx(input: ExportInput): Promise<Blob> {
+  const wb = new ExcelJS.Workbook();
   const sheets: [string, any[][]][] = [
     ["Class Timetable", buildClassSheets(input)],
     ["Teacher Timetable", buildTeacherSheets(input)],
@@ -147,12 +157,10 @@ export function exportTimetableXlsx(input: ExportInput): Blob {
     ["Evening Study", buildEvening(input)],
     ["Workload", buildWorkload(input)],
   ];
-  for (const [name, aoa] of sheets) {
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = Array(12).fill({ wch: 16 });
-    XLSX.utils.book_append_sheet(wb, ws, name);
+  for (const [name, rows] of sheets) {
+    createWorksheet(wb, name, rows);
   }
-  const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  const wbout = await wb.xlsx.writeBuffer();
   return new Blob([wbout], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
 
