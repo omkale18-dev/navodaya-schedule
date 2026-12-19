@@ -33,3 +33,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+
+# Python scheduling engine
+__pycache__/
+*.py[cod]
+.venv/

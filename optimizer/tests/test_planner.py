@@ -156,6 +156,18 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(lookup["p-b"], lookup["c-g"])
         self.assertNotEqual(lookup["p-b"], lookup["art-both"])
 
+    def test_remedial_choice_set(self):
+        s = fixture()
+        rem = next(a for a in s["activities"] if a["id"] == "remedial")
+        rem["min_count"] = 0
+        rem["target_count"] = 0
+        s["activities"].append(activity("study", "remedial", [MON], 0, 1, target_count=0,
+                                       mode="supervise", groups=["boys", "girls"], windows=[[915,960]]))
+        s["choice_sets"] = [{"id": "remedial-session", "activities": ["remedial", "study"], "count": 1}]
+        out = run(s)
+        self.assertIn(out["status"], {"OPTIMAL", "FEASIBLE"})
+        self.assertEqual(sum(a["kind"] == "remedial" for a in out["assignments"]), 1)
+
     def test_validation_of_bad_result(self):
         m, candidates, offs = build(fixture())
         with self.assertRaises(ValueError):

@@ -25,7 +25,7 @@ function Dashboard() {
     { label: "Teachers", value: teachers.length, icon: Users, to: "/teachers" },
     { label: "Classes", value: classes.length, icon: GraduationCap, to: "/classes" },
     { label: "Academic Year", value: active?.year_label ?? "—", icon: Calendar, to: "/generate" },
-    { label: "Last Generated", value: active?.generated_date ? new Date(active.generated_date).toLocaleDateString() : "Never", icon: AlertCircle, to: "/generate" },
+    { label: "Last Published / Generated", value: active?.generated_date ? new Date(active.generated_date).toLocaleDateString() : "Never", icon: AlertCircle, to: "/generate" },
   ];
 
   return (
@@ -71,11 +71,12 @@ function Dashboard() {
           <ul className="text-sm space-y-1.5 text-muted-foreground">
             <li>✓ {teachers.length} teachers loaded</li>
             <li>✓ {classes.length} classes configured</li>
-            <li>○ Generator: Phase 2 (coming next)</li>
-            <li>○ Excel/PDF export: Phase 2</li>
+            <li>✓ Smart schedule draft and review workflow</li>
+            <li>✓ Excel export and workload reports</li>
           </ul>
         </Card>
       </div>
     </div>
   );
 }
+

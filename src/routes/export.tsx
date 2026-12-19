@@ -1,10 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery, useQuery } from "@tanstack/react-query";
-import { classesQuery, teachersQuery, subjectsQuery, slotsQuery, academicYearsQuery } from "@/lib/queries";
+import { classesQuery, teachersQuery, subjectsQuery, slotsQuery, academicYearsQuery, publishedScheduleQuery } from "@/lib/queries";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Download, FileSpreadsheet } from "lucide-react";
 import { exportTimetableXlsx, downloadBlob } from "@/lib/exporter";
+import { ScheduleDownload } from "@/components/ScheduleReport";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/export")({
@@ -24,6 +25,7 @@ function ExportPage() {
   const { data: years } = useSuspenseQuery(academicYearsQuery);
   const activeYear = years.find((y) => y.is_active) ?? years[0];
   const { data: slots = [] } = useQuery(slotsQuery(activeYear?.id ?? null));
+  const published = useQuery(publishedScheduleQuery(activeYear?.id ?? null));
 
   const ready = activeYear && slots.length > 0;
 
@@ -41,11 +43,21 @@ function ExportPage() {
     }
   }
 
+  if (activeYear && published.isPending) return <div className="p-8">Loading published schedule…</div>;
+  if (published.isError) return <div className="p-8 text-destructive">Published schedule could not be loaded; export stopped to avoid stale data.</div>;
+  if (published.data) {
+    const v = published.data;
+    return <div className="p-8 max-w-3xl mx-auto space-y-4"><h1 className="text-3xl font-semibold">Reports & export</h1>
+      <Card className="p-6 space-y-3"><h2 className="font-semibold">Published dated schedule</h2>
+        <p className="text-sm text-muted-foreground">{v.horizon_start} – {v.horizon_end}. Includes class, teacher, day-wise, remedial, evening, MOD, holiday duty, weekly off and workload sheets.</p>
+        <ScheduleDownload result={v.result} start={v.horizon_start} end={v.horizon_end}/>
+      </Card></div>;
+  }
   return (
     <div className="p-8 max-w-3xl mx-auto">
       <header className="mb-6">
         <h1 className="text-3xl font-semibold tracking-tight">Export</h1>
-        <p className="text-muted-foreground mt-1">Download the timetable as a 6-sheet Excel workbook.</p>
+        <p className="text-muted-foreground mt-1">Download the legacy recurring timetable as a 6-sheet Excel workbook.</p>
       </header>
 
       <Card className="p-6 space-y-4">
@@ -76,3 +88,4 @@ function ExportPage() {
     </div>
   );
 }
+

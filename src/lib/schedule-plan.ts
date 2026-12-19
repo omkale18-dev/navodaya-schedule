@@ -1,0 +1,278 @@
+// Shared, dependency-free planning contract. The live master data is authoritative;
+// the template is a proposal which an administrator must review before solving.
+export type Master = {
+  teachers: { id: string; code: string; full_name: string; subject: string; is_active: boolean;
+    max_main_periods: number; max_remedial: number; max_evening: number }[];
+  classes: { id: string; name: string; group_type: string; display_order: number }[];
+  subjects: { id: string; name: string; is_parallel?: boolean }[];
+  mappings: { id: string; class_id: string; subject_id: string; teacher_id: string | null;
+    parallel_teacher_id?: string | null; periods_per_week: number;
+    allocations?: unknown }[];
+};
+export type MasterSnapshot = { data: Master; revision: string; published_id: string | null };
+export type Kind = "class" | "remedial" | "evening" | "mod" | "holiday_duty";
+export type PlanTeacher = { id: string; subjects: string[]; roles: Kind[]; active: boolean;
+  gender?: "male" | "female"; max_main_weekly?: number; max_remedial_weekly?: number;
+  max_evening_weekly?: number; unavailable_dates?: string[]; duty_history?: Record<string, number> };
+export type Group = { id: string; class_id: string; band: string; gender?: "male" | "female" | "mixed"; label?: string };
+export type Activity = { id: string; kind: Kind; dates: string[]; min_count: number; max_count: number;
+  target_count?: number; subject?: string; groups?: string[]; eligible_teachers?: string[];
+  mode?: "teach" | "supervise"; gender?: "male" | "female"; windows?: number[][]; block_periods?: number;
+  priority?: number };
+export type Lock = { activity: string; teacher: string; date: string; start: number };
+export type Plan = {
+  teachers: PlanTeacher[]; subjects: { id: string; name: string; demanding?: boolean }[];
+  groups: Group[];
+  calendar: { id: string; teaching?: boolean; holiday_duty?: boolean; holiday_team_size?: number; require_mod?: boolean }[];
+  activities: Activity[];
+  choice_sets?: { id: string; activities: string[]; count: number }[];
+  policy?: Record<string, string | number | boolean | string[][] | undefined>;
+  periods?: Record<string, number[][]>;
+  locked?: Lock[];
+  locked_weekly_off?: { teacher: string; duty_date: string; date: string }[];
+};
+export type Assignment = Lock & { kind: Kind; end: number; period_count: number; groups: string[];
+  subject: string | null; mode?: "teach" | "supervise" };
+export type SolveResult = {
+  status: "OPTIMAL" | "FEASIBLE" | string;
+  message?: string;
+  assignments: Assignment[];
+  weekly_off: { teacher: string; date: string; duty_date: string }[];
+  workload?: Record<string, Partial<Record<Kind | "weekly_off", number>>>;
+  group_labels?: Record<string, string>;
+  teacher_labels?: Record<string, string>;
+  subject_labels?: Record<string, string>;
+};
+export type PublishedSchedule = {
+  id: string; horizon_start: string; horizon_end: string; published_at: string; result: SolveResult;
+};
+export type Draft = { id: string; status: "draft" | "published" | "archived"; horizon_start: string;
+  horizon_end: string; created_at: string; snapshot: Plan; result: SolveResult };
+
+const nonDemanding = new Set(["computer", "computer science", "comp", "supw", "art", "music", "pe", "pr",
+  "physical education", "health check", "healthcare", "health care"]);
+const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+export const isDemanding = (s: string) => !nonDemanding.has(normalize(s));
+const kinds = new Set<Kind>(["class", "remedial", "evening", "mod", "holiday_duty"]);
+const must = (ok: unknown, message: string) => { if (!ok) throw new Error(message); };
+const addDays = (d: string, n: number) => {
+  const date = new Date(d + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() + n);
+  return date.toISOString().slice(0, 10);
+};
+const isoDate = (d: unknown): d is string => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) &&
+  !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d;
+export const nextMonday = () => {
+  // School calendar is in India, independent of the server or browser zone.
+  const local = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+  const dow = new Date(local).getUTCDay();
+  return addDays(local, (8 - dow) % 7);
+};
+
+function mappingTeachers(m: Master["mappings"][number]): string[] {
+  const ids = new Set<string>();
+  if (m.teacher_id) ids.add(m.teacher_id);
+  if (m.parallel_teacher_id) ids.add(m.parallel_teacher_id);
+  if (Array.isArray(m.allocations)) for (const a of m.allocations) {
+    if (a && typeof a === "object" && typeof a.teacher_id === "string") ids.add(a.teacher_id);
+  }
+  return [...ids];
+}
+
+export function makePlan(master: Master, monday: string): { plan: Plan; warnings: string[] } {
+  must(isoDate(monday) && new Date(monday).getUTCDay() === 1, "Select a Monday");
+  const days = Array.from({ length: 6 }, (_, i) => addDays(monday, i));
+  const holiday = addDays(monday, -1);
+  const warnings = [
+    "Review proposed subject bounds, group composition and the calendar before generation.",
+    "Confirm staff gender, MOD and holiday-duty eligibility; these are not inferred from names.",
+    "Duty, remedial and evening activities are editable planning proposals, not copied historical allocations.",
+  ];
+  const groups: Group[] = [];
+  for (const c of master.classes) for (const gender of ["male", "female"] as const) {
+    groups.push({ id: c.id + ":" + gender, class_id: c.id, gender, band: c.group_type === "Junior" ? "junior" : "senior",
+      label: c.name + (gender === "male" ? " boys" : " girls") });
+  }
+  const subjects = master.subjects.map(s => ({ id: s.id, name: s.name, demanding: isDemanding(s.name) }));
+  const teachers: PlanTeacher[] = master.teachers.map(t => {
+    const ids = new Set(master.mappings.filter(m => mappingTeachers(m).includes(t.id)).map(m => m.subject_id));
+    // Exact normalized subject tokens are suggestions only; administrator can review substitutions.
+    const tokens = t.subject.split(/[+,/;]/).map(normalize);
+    for (const s of subjects) if (tokens.includes(normalize(s.name))) ids.add(s.id);
+    return { id: t.id, active: t.is_active, subjects: [...ids], roles: [
+        ...(t.max_remedial > 0 ? ["remedial" as const] : []),
+        ...(t.max_evening > 0 ? ["evening" as const] : []),
+      ], max_main_weekly: t.max_main_periods, max_remedial_weekly: t.max_remedial,
+      max_evening_weekly: t.max_evening, unavailable_dates: [], duty_history: {} };
+  });
+  const activities: Activity[] = [];
+  const choices: NonNullable<Plan["choice_sets"]> = [];
+  const classGroups = (cid: string) => groups.filter(g => g.class_id === cid).map(g => g.id);
+  for (const m of master.mappings) {
+    const s = master.subjects.find(x => x.id === m.subject_id);
+    const c = master.classes.find(x => x.id === m.class_id);
+    if (!s || !c || m.periods_per_week < 1) continue;
+    if (s.is_parallel || m.parallel_teacher_id || (Array.isArray(m.allocations) && m.allocations.some(a => a?.parallel_group))) {
+      warnings.push(`${c.name} / ${s.name}: explicitly review split-elective groups and activity periods in Advanced plan data.`);
+      // Keep the subject in the template, but mark the unresolved grouping.
+    }
+    const target = m.periods_per_week;
+    activities.push({ id: "class:" + m.id, kind: "class", dates: days, groups: classGroups(c.id), subject: s.id,
+      min_count: Math.max(1, target - 1), max_count: target + 1, target_count: target });
+  }
+  // One required session per class/window; the solver can select a demanding subject
+  // or supervised study. Saturday remedial is excluded in the reference format.
+  for (const c of master.classes) for (const d of days.slice(0, 5)) {
+    const windows = c.group_type === "Junior" && d !== days[2] ? [[915, 960], [960, 1005]] : [[915, 1005]];
+    for (const window of windows) {
+      const prefix = `remedial:${c.id}:${d}:${window[0]}`;
+      const alternatives: string[] = [];
+      for (const m of master.mappings.filter(m => m.class_id === c.id && subjects.find(s => s.id === m.subject_id)?.demanding)) {
+        const id = prefix + ":" + m.subject_id;
+        alternatives.push(id);
+        activities.push({ id, kind: "remedial", dates: [d], groups: classGroups(c.id), subject: m.subject_id,
+          mode: "teach", windows: [window], min_count: 0, max_count: 1, target_count: 0, priority: 1 });
+      }
+      const id = prefix + ":study";
+      alternatives.push(id);
+      activities.push({ id, kind: "remedial", dates: [d], groups: classGroups(c.id), mode: "supervise",
+        windows: [window], min_count: 0, max_count: 1, target_count: 0, priority: 2 });
+      choices.push({ id: prefix, activities: alternatives, count: 1 });
+    }
+  }
+  // Proposed gender-separated supervision groups, adjustable for the selected school.
+  const gradeBand = (name: string) => {
+    const grade = name.toUpperCase().match(/^(XII|XI|VIII|VII|VI|IX|X)(?=[\s-]|$)/)?.[1];
+    return grade === "VI" ? "VI" : grade === "VII" || grade === "VIII" ? "VII-VIII" :
+      grade === "IX" || grade === "X" ? "IX-X" : grade === "XI" || grade === "XII" ? "XI-XII" : name;
+  };
+  const eveningGroups = new Map<string, Group[]>();
+  for (const g of groups) {
+    const c = master.classes.find(c => c.id === g.class_id)!;
+    const key = gradeBand(c.name) + "-" + g.gender;
+    const list = eveningGroups.get(key) ?? [];
+    list.push(g);
+    eveningGroups.set(key, list);
+  }
+  for (const d of days) {
+    for (const [key, members] of eveningGroups) {
+      const end = key.startsWith("VI-") || key.startsWith("VII-VIII") ? 1185 : 1200;
+      activities.push({ id: `evening:${key}:${d}`, kind: "evening", dates: [d],
+        groups: members.map(g => g.id), gender: members[0].gender as "male" | "female", windows: [[1110, end]], min_count: 1, max_count: 1 });
+    }
+    activities.push({ id: "mod:" + d, kind: "mod", dates: [d], min_count: 1, max_count: 1 });
+  }
+  for (const house of ["Aravali", "Nilgiri", "Shivalik", "Udaygiri", "Girls-1", "Girls-2"]) {
+    activities.push({ id: "holiday:" + house, kind: "holiday_duty", dates: [holiday],
+      gender: house.startsWith("Girls") ? "female" : "male", windows: [[630, 750]], min_count: 1, max_count: 1 });
+  }
+  if (!master.mappings.length) warnings.push("No approved class-subject mappings exist. Import or configure them first.");
+  const plan: Plan = { teachers, subjects, groups,
+    calendar: [{ id: holiday, holiday_duty: true, holiday_team_size: 6 },
+      ...days.map(id => ({ id, teaching: true, require_mod: true }))],
+    activities, choice_sets: choices, policy: { max_main_daily: 6, max_consecutive: 3, max_demanding: 3,
+      max_weekly_off_daily: 2, demanding_mode: "distinct", fill_all_academic: true } };
+  return { plan, warnings };
+}
+
+function uniqueIds(rows: { id: string }[], label: string, max: number) {
+  must(Array.isArray(rows) && rows.length > 0 && rows.length <= max, `Invalid ${label} list`);
+  const ids = new Set<string>();
+  for (const row of rows) {
+    must(row && typeof row.id === "string" && row.id.length > 0 && row.id.length <= 200 && !ids.has(row.id), `Duplicate or invalid ${label} ID`);
+    ids.add(row.id);
+  }
+  return ids;
+}
+
+// The server verifies that the reviewed plan still refers to current school
+// data. It never derives authorization from the client or an imported name.
+export function validatePlan(raw: unknown, master: Master): Plan {
+  must(raw && typeof raw === "object", "Planning JSON must be an object");
+  const p = structuredClone(raw) as Plan;
+  const teacherIds = uniqueIds(p.teachers, "teacher", 150);
+  const subjectIds = uniqueIds(p.subjects, "subject", 150);
+  const groupIds = uniqueIds(p.groups, "group", 200);
+  const dates = uniqueIds(p.calendar, "date", 32);
+  uniqueIds(p.activities, "activity", 2000);
+  const liveTeachers = new Map(master.teachers.map(t => [t.id, t]));
+  const liveSubjects = new Map(master.subjects.map(s => [s.id, s]));
+  const liveClasses = new Map(master.classes.map(c => [c.id, c]));
+  must(master.classes.length && master.mappings.length, "Configure classes and subject mappings before generating.");
+  for (const t of p.teachers) {
+    const live = liveTeachers.get(t.id);
+    must(live, "Unknown or removed teacher: " + t.id);
+    t.active = live!.is_active && t.active !== false;
+    must(Array.isArray(t.subjects) && t.subjects.every(s => subjectIds.has(s)), "Invalid teacher subject list");
+    must(Array.isArray(t.roles) && t.roles.every(k => kinds.has(k)), "Invalid teacher role list");
+    must(t.gender === undefined || ["male", "female"].includes(t.gender), "Invalid teacher gender");
+  }
+  for (const s of p.subjects) {
+    must(liveSubjects.has(s.id), "Unknown subject: " + s.id);
+    s.name = liveSubjects.get(s.id)!.name;
+    // Confirmed school rule takes precedence over accidental edits to the classification.
+    s.demanding = isDemanding(s.name);
+  }
+  for (const g of p.groups) {
+    const c = liveClasses.get(g.class_id);
+    must(c, "Unknown class group: " + g.class_id);
+    g.label = typeof g.label === "string" && g.label.trim() ? g.label.slice(0, 120) : c!.name;
+  }
+  for (const c of master.classes) must(p.groups.some(g => g.class_id === c.id), "Missing student groups: " + c.name);
+  for (const d of p.calendar) must(isoDate(d.id), "Invalid calendar date");
+  const sorted = [...dates].sort();
+  must((Date.parse(sorted.at(-1)!) - Date.parse(sorted[0])) / 86400000 <= 31, "Planning horizon exceeds 32 days");
+  must(p.calendar.some(d => d.teaching), "Include teaching days");
+  const groupById = new Map(p.groups.map(g => [g.id, g]));
+  for (const a of p.activities) {
+    must(kinds.has(a.kind) && Array.isArray(a.dates) && a.dates.length && a.dates.every(d => dates.has(d)), "Invalid activity: " + a.id);
+    must(!a.subject || subjectIds.has(a.subject), "Unknown activity subject: " + a.id);
+    must(!a.groups || (Array.isArray(a.groups) && a.groups.every(g => groupIds.has(g))), "Unknown activity group: " + a.id);
+    must(!a.eligible_teachers || (Array.isArray(a.eligible_teachers) && a.eligible_teachers.every(t => teacherIds.has(t))), "Unknown eligible teacher: " + a.id);
+    if (a.kind === "evening" || a.kind === "holiday_duty") {
+      must(a.gender === "male" || a.gender === "female", "Specify gender eligibility: " + a.id);
+      if (a.kind === "evening") must(a.groups?.every(g => groupById.get(g)?.gender === a.gender), "Evening group gender mismatch: " + a.id);
+    }
+    const validCounts = Number.isInteger(a.min_count) && Number.isInteger(a.max_count) && a.min_count >= 0 && a.max_count >= a.min_count;
+    must(validCounts, "Invalid subject/activity bounds: " + a.id);
+  }
+  for (const m of master.mappings) {
+    if (m.periods_per_week < 1) continue;
+    const matching = p.activities.filter(a => a.kind === "class" && a.subject === m.subject_id && a.min_count > 0 &&
+      a.groups?.some(g => groupById.get(g)?.class_id === m.class_id));
+    must(matching.length, 
+      "Missing required class/subject: " + (liveClasses.get(m.class_id)?.name ?? m.class_id) + " / " + (liveSubjects.get(m.subject_id)?.name ?? m.subject_id));
+    const requiresSplit = Boolean(liveSubjects.get(m.subject_id)?.is_parallel || m.parallel_teacher_id ||
+      (Array.isArray(m.allocations) && m.allocations.some(a => a?.parallel_group)));
+    if (requiresSplit) {
+      const classGroupCount = p.groups.filter(g => g.class_id === m.class_id).length;
+      must(matching.some(a => (a.groups?.filter(g => groupById.get(g)?.class_id === m.class_id).length ?? 0) < classGroupCount),
+        "Configure split student groups for " + liveClasses.get(m.class_id)?.name + " / " + liveSubjects.get(m.subject_id)?.name);
+    }
+  }
+  for (const d of p.calendar.filter(d => d.teaching)) {
+    must(d.require_mod === true && p.activities.some(a => a.kind === "mod" && a.dates.includes(d.id)), "MOD coverage required: " + d.id);
+    for (const g of p.groups) {
+      must(p.activities.some(a => a.kind === "evening" && a.dates.includes(d.id) && a.groups?.includes(g.id) && a.min_count > 0),
+        "Missing evening study for " + g.label + " on " + d.id);
+    }
+  }
+  for (const d of p.calendar.filter(d => d.holiday_duty)) {
+    must(d.holiday_team_size === undefined || d.holiday_team_size === 6, "Holiday team must have six members");
+  }
+  must(p.activities.some(a => a.kind === "remedial"), "Remedial activities required");
+  must(p.activities.some(a => a.kind === "holiday_duty") || !p.calendar.some(d => d.holiday_duty), "Holiday duties required on marked dates");
+  // Do not let an edited JSON disable the agreed hard limits.
+  p.policy = { ...p.policy, max_main_daily: 6, max_consecutive: 3, max_demanding: 3,
+    max_weekly_off_daily: 2, fill_all_academic: true, demanding_mode: "distinct", demanding_scope: "class" };
+  const physics = p.subjects.filter(s => normalize(s.name) === "physics");
+  const chemistry = p.subjects.filter(s => normalize(s.name) === "chemistry");
+  const pairs = Array.isArray(p.policy.critical_subject_pairs) ? p.policy.critical_subject_pairs : [];
+  p.policy.critical_subject_pairs = [...pairs, ...physics.flatMap(a => chemistry.map(b => [a.id, b.id]))];
+  return p;
+}
+
+export const kindLabels: Record<Kind, string> = { class: "Class timetable", remedial: "Remedial", evening: "Evening study", mod: "MOD", holiday_duty: "Holiday duty" };
+export function clock(minutes: number) {
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}

@@ -1,10 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery, useQuery } from "@tanstack/react-query";
-import { classesQuery, teachersQuery, subjectsQuery, slotsQuery, academicYearsQuery } from "@/lib/queries";
+import { classesQuery, teachersQuery, subjectsQuery, slotsQuery, academicYearsQuery, publishedScheduleQuery } from "@/lib/queries";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useMemo, useState } from "react";
+import { ScheduleReport, ScheduleDownload } from "@/components/ScheduleReport";
 import { DAYS, PERIODS_PER_DAY } from "@/lib/generator";
 
 export const Route = createFileRoute("/timetable")({
@@ -37,6 +38,7 @@ function TimetablePage() {
   const { data: years } = useSuspenseQuery(academicYearsQuery);
   const activeYear = years.find((y) => y.is_active) ?? years[0];
   const { data: slots = [] } = useQuery(slotsQuery(activeYear?.id ?? null));
+  const published = useQuery(publishedScheduleQuery(activeYear?.id ?? null));
 
   const subjById = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
   const teacherById = useMemo(() => new Map(teachers.map((t) => [t.id, t])), [teachers]);
@@ -46,6 +48,17 @@ function TimetablePage() {
   const [teacherId, setTeacherId] = useState(teachers[0]?.id ?? "");
   const [day, setDay] = useState<string>(DAYS[0]);
 
+  if (activeYear && published.isPending) return <div className="p-8">Loading published schedule…</div>;
+  if (published.isError) return <div className="p-8 text-destructive">Published schedule could not be loaded. Retry after checking the connection and migration.</div>;
+  if (published.data) {
+    const v = published.data;
+    return <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-4">
+      <div className="flex flex-wrap justify-between gap-3 items-center"><div><h1 className="text-3xl font-semibold tracking-tight">Published timetable</h1>
+        <p className="text-muted-foreground">{v.horizon_start} – {v.horizon_end} · {activeYear?.year_label}</p></div>
+        <ScheduleDownload result={v.result} start={v.horizon_start} end={v.horizon_end}/></div>
+      <ScheduleReport result={v.result}/>
+    </div>;
+  }
   if (!activeYear || slots.length === 0) {
     return (
       <div className="p-8 max-w-3xl mx-auto">
@@ -69,7 +82,7 @@ function TimetablePage() {
       <header className="mb-6 flex items-end justify-between">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Timetable</h1>
-          <p className="text-muted-foreground mt-1">Year: {activeYear.year_label}</p>
+          <p className="text-muted-foreground mt-1">Legacy recurring timetable · Year: {activeYear.year_label}</p>
         </div>
       </header>
 
@@ -233,3 +246,4 @@ function TimetablePage() {
     </div>
   );
 }
+

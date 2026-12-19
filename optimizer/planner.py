@@ -126,6 +126,7 @@ def build(snapshot):
         c = Candidate(aid, tid, d, start, end, tuple(block))
         if c in candidates:
             return
+        require(len(candidates) < 200_000, "Planning input exceeds candidate limit; reduce horizon or restrict activity windows")
         i = model.var(f"{aid}/{tid}/{d}/{start}")
         candidates[c] = i
         by_activity[aid].append(i)
@@ -229,6 +230,16 @@ def build(snapshot):
         over = model.var(f"{aid}/over_target", 0, hi, weight * 20)
         under = model.var(f"{aid}/under_target", 0, hi, weight * 20)
         model.add(terms + [(over, -1), (under, 1)], target, target, f"{aid}: target")
+
+    # Exactly one approved alternative can satisfy a session requirement
+    # (e.g. a remedial subject lesson or supervised self-study).
+    for choice in snapshot.get("choice_sets", []):
+        aids = choice["activities"]
+        require(aids and len(aids) == len(set(aids)) and set(aids) <= activities.keys(),
+                f"Invalid session choice {choice.get('id')}")
+        count = integer(choice.get("count", 1), "choice count", 1)
+        model.count([i for aid in aids for i in by_activity[aid]], count, count,
+                    label=f"session choice {choice.get('id')}")
 
     # Geometric conflict checking, including staggered P2 and all supervision intervals.
     def no_overlap(entries, label):
@@ -396,6 +407,7 @@ def result(snapshot, values, model, candidates, offs, status):
                     "teacher": c.teacher, "date": c.date, "start": c.start, "end": c.end,
                     "groups": activities[c.activity].get("groups", []),
                     "subject": activities[c.activity].get("subject"),
+                    "mode": activities[c.activity].get("mode", "teach" if activities[c.activity]["kind"] == "class" else "supervise"),
                     "period_count": len(c.periods)} for c, i in candidates.items() if values[i]]
     weekly_off = [{"teacher": c.teacher, "duty_date": c.date, "date": d}
                   for (c, d), i in offs.items() if values[i]]

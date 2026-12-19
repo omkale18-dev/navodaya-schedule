@@ -289,6 +289,17 @@ export type Database = {
           },
         ];
       };
+      schedule_versions: {
+        Row: {
+          id: string; academic_year_id: string; created_by: string; created_at: string;
+          published_at: string | null; horizon_start: string; horizon_end: string;
+          master_revision: string; base_published_id: string | null; status: "draft" | "published" | "archived";
+          snapshot: Json; result: Json;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       workload_tracker: {
         Row: {
           academic_year_id: string;
@@ -336,6 +347,11 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      get_schedule_master: { Args: { p_year: string }; Returns: Json };
+      get_published_schedule: { Args: { p_year: string }; Returns: Json };
+      save_schedule_draft: { Args: { p_year: string; p_actor: string; p_revision: string;
+        p_previous: string | null; p_snapshot: Json; p_result: Json }; Returns: string };
+      publish_schedule_draft: { Args: { p_version: string; p_actor: string }; Returns: string };
       import_school_data: { Args: { draft: Json }; Returns: Json };
       school_role: { Args: Record<string, never>; Returns: string | null };
     };
@@ -474,3 +490,4 @@ export const Constants = {
     },
   },
 } as const;
+

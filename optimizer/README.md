@@ -1,6 +1,6 @@
 # Navodaya intelligent scheduling engine — first implementation batch
 
-A new, side-effect-free Python CP-SAT planner. It does not replace the production React/Supabase generator yet. It can propose a complete dated schedule without writing to the database. Old teacher identities and workbook rows are not committed.
+A new, side-effect-free Python CP-SAT planner. The feature branch connects it to React/Supabase without deploying to production. It can propose a complete dated schedule without writing to the database. Old teacher identities and workbook rows are not committed.
 
 ## Run
 
@@ -48,11 +48,24 @@ Create one mandatory non-class activity per required group/role/date (e.g. six e
 
 The output has no persistence side effects. Its workload counts are assignments/periods per kind over the supplied planning horizon, not a single combined hour total.
 
-## Next integration steps
+## Original integration milestones (status below)
 
 1. Add an authenticated scheduling service and adapt the existing Supabase directory/class allocations into this snapshot. Capture subject ranges, gender/role eligibility, atomic groups, holiday house roles and overrides in reviewed data; do not infer them from historical names.
 2. Add draft schedule versions and transactional publish with a separate server-side validation/review path. Keep the existing timetable intact if the new solve is infeasible or timed out; never use the existing delete-then-insert path for this engine.
 3. Wire the existing generation UI, amendment/locking, and workload/report views to the draft/published results. Preserve Excel export formats and distinguish weekly and monthly reports.
 4. Run a full 14-section acceptance test with approved current teacher data, all approved subject bounds and duties, and benchmark solve time. The old files contain ambiguities and use old teacher identities; this batch does not claim that the school dataset is already feasible.
 
-The new planner is separate from the current app deliberately: this protects the deployed schedule and allows constraints to be tested before database changes.
+The planner runs as a separate private service deliberately: this protects the deployed schedule and allows constraints to be tested before database changes.
+
+## Existing app integration (second batch)
+
+The feature branch includes the admin Generate page, reviewed plan template derived from the **current** Supabase teacher/class/subject mappings, an authenticated server-only solver transport, immutable dated drafts, a separate atomic publish transaction, version history, published timetable/duty reports, workload totals and Excel export. The initial timetable tables remain unchanged; staff see only the published version, not private draft inputs. The old recurring views are used only when no smart schedule has been published.
+
+### Deployment order (not automatically performed by the PR)
+1. Apply `supabase/migrations/20261219000000_schedule_versions.sql` to a staging Supabase project first, then regenerate database types when deploying. The CI tests use an isolated PostgreSQL instance.
+2. Deploy the private Python service from the repository root: `docker build -f optimizer/Dockerfile -t navodaya-scheduler .`; run behind HTTPS with a generated, at least 32-character `SCHEDULER_TOKEN` available as a secret. `python -m optimizer.service` is the equivalent local development command. The service has no DB credentials and rejects unauthenticated requests; use a reverse proxy with connection/rate limits. Set `PORT` as needed.
+3. Configure only on the application's **server**: `SCHEDULER_URL` (HTTPS endpoint, or localhost for local testing), the matching `SCHEDULER_TOKEN`, `SUPABASE_SERVICE_ROLE_KEY`, and existing Supabase URL/publishable key. Never use VITE_ prefixes for secrets. The browser authenticates with the existing staff login; server functions and DB RPCs recheck administrator access.
+4. In Generate, choose a Monday. Prepare the plan from current database records. The template proposes ranges around existing reference weekly counts, two gender groups per class, separated study groups, six holiday house roles on the preceding Sunday, and weekday remedial alternatives. Review them, confirm gender/duty eligibility, and edit range limits. Do not treat these proposed ranges or timing/group defaults as approved school data. Parallel electives require explicit atomic student splits in Advanced plan data. Additional holidays and locked changes can also be configured there. The solver selects subject counts within ranges and chooses among the approved remedial teaching/study alternatives.
+5. Generate a draft. Review the dated assignments, coverage, compensatory leave and workload. Lock assignments for the next regeneration or edit the advanced plan before solving again; no direct unvalidated timetable edit is exposed. Publish only after review. One published dated horizon per academic year is active; the former version remains archived. Stale inputs or a concurrent publish cause regeneration to be required rather than overwriting the active schedule.
+
+The new dated export is a nine-sheet tabular workbook, not an exact recreation of the historical Excel layout. The existing recurring workbook export is kept for the legacy timetable. Full integration with current school's actual data, browser acceptance and production deployment remain separate checks.

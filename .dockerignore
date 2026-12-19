@@ -1,0 +1,6 @@
+**
+!optimizer/
+!optimizer/**
+optimizer/**/__pycache__/
+optimizer/tests/
+optimizer/example.json

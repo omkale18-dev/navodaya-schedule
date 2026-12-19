@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { teachersQuery } from "@/lib/queries";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { teachersQuery, academicYearsQuery, publishedScheduleQuery, slotsQuery } from "@/lib/queries";
 import { Card } from "@/components/ui/card";
-import { Progress } from "@/components/ui/progress";
+import { ScheduleWorkload, ScheduleDownload } from "@/components/ScheduleReport";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/workload")({
-  loader: ({ context }) => context.queryClient.ensureQueryData(teachersQuery),
+  loader: async ({ context }) => { await Promise.all([context.queryClient.ensureQueryData(teachersQuery),context.queryClient.ensureQueryData(academicYearsQuery)]); },
   component: WorkloadPage,
 });
 
@@ -28,13 +28,34 @@ function Bar({ used, max, label }: { used: number; max: number; label: string })
 
 function WorkloadPage() {
   const { data: teachers } = useSuspenseQuery(teachersQuery);
-  // Phase 1: workload tracker not populated yet; show capacity (0 used).
+  const { data: years } = useSuspenseQuery(academicYearsQuery);
+  const active = years.find(y=>y.is_active) ?? years[0];
+  const published = useQuery(publishedScheduleQuery(active?.id ?? null));
+  const legacy = useQuery(slotsQuery(active?.id ?? null));
+  if (active && published.isPending) return <div className="p-8">Loading published workload…</div>;
+  if (published.isError) return <div className="p-8 text-destructive">Published workload could not be loaded.</div>;
+  if (published.data) {
+    const v = published.data;
+    return <div className="p-8 max-w-7xl mx-auto space-y-4"><div className="flex flex-wrap items-center justify-between gap-3">
+      <div><h1 className="text-3xl font-semibold">Workload & reports</h1><p className="text-muted-foreground">{v.horizon_start} – {v.horizon_end} · Published schedule</p></div>
+      <ScheduleDownload result={v.result} start={v.horizon_start} end={v.horizon_end}/></div><ScheduleWorkload result={v.result}/></div>;
+  }
+  if (active && legacy.isPending) return <div className="p-8">Loading legacy workload…</div>;
+  if (legacy.isError) return <div className="p-8 text-destructive">Workload could not be loaded.</div>;
+  const counts = new Map<string, {main:number;remedial:number;evening:number}>();
+  for(const s of legacy.data??[]) {
+    if(s.is_break) continue;
+    for(const id of new Set([s.teacher_id,s.parallel_teacher_id])) if(id) {
+      const w = counts.get(id)??{main:0,remedial:0,evening:0};
+      w[s.slot_type]++; counts.set(id,w);
+    }
+  }
   return (
     <div className="p-8 max-w-7xl mx-auto">
       <header className="mb-6">
         <h1 className="text-3xl font-semibold tracking-tight">Workload Dashboard</h1>
         <p className="text-muted-foreground mt-1">
-          Capacity overview. Live usage will populate after generation (Phase 2).
+          Legacy recurring timetable workload (actual saved assignments).
         </p>
       </header>
 
@@ -48,12 +69,13 @@ function WorkloadPage() {
                 <div className="text-xs text-muted-foreground">{t.designation}</div>
               </div>
             </div>
-            <Bar used={0} max={t.max_main_periods} label="Main periods" />
-            <Bar used={0} max={t.max_remedial} label="Remedial" />
-            <Bar used={0} max={t.max_evening} label="Evening" />
+            <Bar used={counts.get(t.id)?.main??0} max={t.max_main_periods} label="Main periods" />
+            <Bar used={counts.get(t.id)?.remedial??0} max={t.max_remedial} label="Remedial" />
+            <Bar used={counts.get(t.id)?.evening??0} max={t.max_evening} label="Evening" />
           </Card>
         ))}
       </div>
     </div>
   );
 }
+
