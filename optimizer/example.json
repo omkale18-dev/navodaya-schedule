@@ -1,0 +1,299 @@
+{
+  "teachers": [
+    {
+      "id": "ph",
+      "subjects": [
+        "p"
+      ],
+      "roles": [
+        "holiday_duty",
+        "remedial"
+      ],
+      "gender": "male"
+    },
+    {
+      "id": "ch",
+      "subjects": [
+        "c"
+      ],
+      "roles": [
+        "holiday_duty",
+        "remedial"
+      ],
+      "gender": "female"
+    },
+    {
+      "id": "sub",
+      "subjects": [
+        "p",
+        "c"
+      ],
+      "roles": [
+        "mod"
+      ],
+      "gender": "male"
+    },
+    {
+      "id": "art",
+      "subjects": [
+        "a"
+      ],
+      "roles": [
+        "evening",
+        "remedial"
+      ],
+      "gender": "female"
+    },
+    {
+      "id": "math",
+      "subjects": [
+        "m"
+      ],
+      "roles": [
+        "evening",
+        "mod"
+      ],
+      "gender": "male"
+    }
+  ],
+  "groups": [
+    {
+      "id": "boys",
+      "class_id": "XI",
+      "band": "test",
+      "gender": "male"
+    },
+    {
+      "id": "girls",
+      "class_id": "XI",
+      "band": "test",
+      "gender": "female"
+    }
+  ],
+  "subjects": [
+    {
+      "id": "p",
+      "name": "Physics"
+    },
+    {
+      "id": "c",
+      "name": "Chemistry"
+    },
+    {
+      "id": "a",
+      "name": "Art"
+    },
+    {
+      "id": "m",
+      "name": "Mathematics"
+    }
+  ],
+  "activities": [
+    {
+      "id": "physics",
+      "kind": "class",
+      "dates": [
+        "2026-12-21",
+        "2026-12-22"
+      ],
+      "min_count": 2,
+      "max_count": 4,
+      "target_count": 3,
+      "subject": "p",
+      "groups": [
+        "boys",
+        "girls"
+      ]
+    },
+    {
+      "id": "chemistry",
+      "kind": "class",
+      "dates": [
+        "2026-12-21",
+        "2026-12-22"
+      ],
+      "min_count": 2,
+      "max_count": 4,
+      "target_count": 3,
+      "subject": "c",
+      "groups": [
+        "boys",
+        "girls"
+      ]
+    },
+    {
+      "id": "art",
+      "kind": "class",
+      "dates": [
+        "2026-12-21",
+        "2026-12-22"
+      ],
+      "min_count": 1,
+      "max_count": 2,
+      "subject": "a",
+      "groups": [
+        "boys",
+        "girls"
+      ]
+    },
+    {
+      "id": "math",
+      "kind": "class",
+      "dates": [
+        "2026-12-21",
+        "2026-12-22"
+      ],
+      "min_count": 1,
+      "max_count": 2,
+      "subject": "m",
+      "groups": [
+        "boys",
+        "girls"
+      ]
+    },
+    {
+      "id": "house-p",
+      "kind": "holiday_duty",
+      "dates": [
+        "2026-12-20"
+      ],
+      "min_count": 1,
+      "max_count": 1,
+      "eligible_teachers": [
+        "ph"
+      ],
+      "windows": [
+        [
+          600,
+          720
+        ]
+      ]
+    },
+    {
+      "id": "house-c",
+      "kind": "holiday_duty",
+      "dates": [
+        "2026-12-20"
+      ],
+      "min_count": 1,
+      "max_count": 1,
+      "eligible_teachers": [
+        "ch"
+      ],
+      "windows": [
+        [
+          600,
+          720
+        ]
+      ]
+    },
+    {
+      "id": "mod",
+      "kind": "mod",
+      "dates": [
+        "2026-12-21"
+      ],
+      "min_count": 1,
+      "max_count": 1,
+      "eligible_teachers": [
+        "math"
+      ]
+    },
+    {
+      "id": "remedial",
+      "kind": "remedial",
+      "dates": [
+        "2026-12-21"
+      ],
+      "min_count": 1,
+      "max_count": 1,
+      "mode": "teach",
+      "subject": "p",
+      "groups": [
+        "boys",
+        "girls"
+      ],
+      "windows": [
+        [
+          915,
+          960
+        ]
+      ],
+      "eligible_teachers": [
+        "ph"
+      ]
+    },
+    {
+      "id": "evening-g",
+      "kind": "evening",
+      "dates": [
+        "2026-12-21"
+      ],
+      "min_count": 1,
+      "max_count": 1,
+      "groups": [
+        "girls"
+      ],
+      "windows": [
+        [
+          1110,
+          1185
+        ]
+      ]
+    },
+    {
+      "id": "evening-b",
+      "kind": "evening",
+      "dates": [
+        "2026-12-21"
+      ],
+      "min_count": 1,
+      "max_count": 1,
+      "groups": [
+        "boys"
+      ],
+      "windows": [
+        [
+          1110,
+          1185
+        ]
+      ]
+    }
+  ],
+  "calendar": [
+    {
+      "id": "2026-12-20",
+      "holiday_duty": true,
+      "holiday_team_size": 2
+    },
+    {
+      "id": "2026-12-21",
+      "teaching": true,
+      "require_mod": true
+    },
+    {
+      "id": "2026-12-22",
+      "teaching": true
+    }
+  ],
+  "periods": {
+    "test": [
+      [
+        460,
+        500
+      ],
+      [
+        500,
+        540
+      ],
+      [
+        550,
+        590
+      ],
+      [
+        590,
+        630
+      ]
+    ]
+  }
+}

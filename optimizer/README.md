@@ -1,0 +1,58 @@
+# Navodaya intelligent scheduling engine — first implementation batch
+
+A new, side-effect-free Python CP-SAT planner. It does not replace the production React/Supabase generator yet. It can propose a complete dated schedule without writing to the database. Old teacher identities and workbook rows are not committed.
+
+## Run
+
+Use Python 3.11 or 3.12, preferably in a virtual environment.
+
+```sh
+python -m pip install -r optimizer/requirements.txt
+python -m optimizer optimizer/example.json --seconds 30
+python -m unittest discover -s optimizer/tests -v
+```
+
+The example is synthetic and deliberately small. Production uses OR-Tools; the unit tests can cross-check the same integer model with SciPy if OR-Tools is unavailable during local development. CI installs OR-Tools explicitly.
+
+A successful result is `OPTIMAL` or `FEASIBLE`; an infeasible / unknown / invalid result is **not publishable**. The returned assignment and weekly-off rows are draft data, with computed workload. The model checks every integer bound and constraint before returning results. Infeasibility is not relaxed into an incomplete schedule.
+
+## School rules
+
+- 6 regular academic periods max per teacher per day; 3 consecutive actual-clock periods max. Free time/recess resets the consecutive run. Default bell grid reflects the staggered second period and 11:30–11:40 recess in the reference workbook. Custom grids must include a gap of at least 10 minutes.
+- 3 distinct demanding subjects max per class per day by default. Computer, SUPW, Art, Music, PR/PE and Healthcare are non-demanding; each subject can override classification. If the school means three demanding **periods** rather than subjects, set `demanding_mode: "periods"`. Policy can also scope to an atomic group rather than the whole class.
+- Exact teacher eligibility, active status, optional weekly workload limits, no overlapping intervals for teachers or groups. Shared class sessions and parallel electives use groups with disjoint learners, not duplicate teacher assignments.
+- Each regular class group has coverage for every academic slot in the input dates. There is no trim/pad or automatic library padding.
+- The engine chooses the number of periods within approved per-subject minimum/maximum limits. Targets are optional; defaults are range midpoints. It penalizes target deviation, repeated subject periods in a day, teacher daily strain, and peak workload. This does not invent curriculum minima or maxima; the school must supply valid ranges, and historical requirements are reference inputs.
+- Remedial teaching uses eligible teachers of demanding subjects; supervision mode can use any suitably qualified teacher, including non-demanding subject teachers. Model allows 45- and 90-minute windows. Evening study supports combined student groups and gender eligibility. An activity configured for a specific day with count 1 ensures coverage on that date.
+- MOD is not treated as a conflicting full-day teaching interval. It can coexist with teaching or study supervision, but not another residential duty or weekly off on the same day.
+- Holiday duty team size defaults to 6; each selected duty earns one weekly off in the following calendar week, when classes are running. One or two staff may be off on a day, never more. Weekly off excludes *all* assignments, including MOD; coverage must still be feasible. Physics and Chemistry staff are not allocated compensatory leave together by default. Other critical pairs are configurable. Provide previously accumulated duty counts to help rotate duties fairly.
+- Lock previously approved assignments and weekly offs in the input. Validation rejects impossible locks, and no assignment is silently discarded.
+
+## Input contract (JSON)
+
+See `example.json` for an executable example. IDs must be unique strings. Times are minutes after midnight (7:40 = 460). Dates are ISO YYYY-MM-DD. Construct calendar dates including the full following week for holiday duty credits; include any previous locked holiday assignments whose credits fall in this horizon.
+
+| Key | Fields |
+| --- | --- |
+| `teachers` | `id`, eligible subject IDs in `subjects`, eligible non-class `roles` (remedial, evening, mod, holiday_duty), optional `gender` (match explicit supervision gender), `active`, `unavailable_dates`, optional `max_main_weekly`, `max_remedial_weekly`, `max_evening_weekly`, `duty_history` keyed by duty kind. Missing cap means no extra weekly cap beyond daily constraints. |
+| `subjects` | `id`, `name`, optional boolean `demanding`. |
+| `groups` | `id`, `class_id`, `band` (junior for VI–VIII, senior for IX–XII unless custom), optional `gender`. Every student belongs to a disjoint atomic group. Whole-class or shared sessions list all relevant atomic groups. |
+| `calendar` | `id` (date), `teaching`, `holiday_duty`, optional `holiday_team_size`, `require_mod`. A group MOD is represented as holiday team duties rather than an additional individual MOD. |
+| `activities` | `id`, `kind` (class/remedial/evening/mod/holiday_duty), `dates`, `min_count`, `max_count`, optional `target_count` and `priority`, `groups`, `subject`, `mode` (teach/supervise), optional `eligible_teachers`, `gender`. For non-class activities other than MOD, `windows` are candidate clock intervals. For class activities `block_periods` (1 by default) is a contiguous block; counts are actual periods, not number of blocks. Each class activity must be confined to one calendar week. |
+| `periods` | Optional custom map of band to ordered clock intervals. Default matches the reference bell schedule. |
+| `policy` | Optional `max_main_daily` (<=6), `max_consecutive` (<=3), `max_demanding` (<=3), `max_weekly_off_daily` (<=2), `demanding_mode`, `demanding_scope`, `critical_subject_pairs` (subject ID pairs), `fill_all_academic` (true in production). |
+| `locked` | Array of activity, teacher, date, start identifying already approved assignments. |
+| `locked_weekly_off` | Array of teacher, duty_date, date. |
+
+Create one mandatory non-class activity per required group/role/date (e.g. six explicit house roles for a holiday, one evening supervisor per study group/date); the solver chooses eligible staff. A date-level team size alone does not define house role eligibility. Model combined and split student groups explicitly. Group-specific gender rules are inferred for an evening group with a single known gender, or explicitly set on an activity; actual group composition must be approved by school management.
+
+The output has no persistence side effects. Its workload counts are assignments/periods per kind over the supplied planning horizon, not a single combined hour total.
+
+## Next integration steps
+
+1. Add an authenticated scheduling service and adapt the existing Supabase directory/class allocations into this snapshot. Capture subject ranges, gender/role eligibility, atomic groups, holiday house roles and overrides in reviewed data; do not infer them from historical names.
+2. Add draft schedule versions and transactional publish with a separate server-side validation/review path. Keep the existing timetable intact if the new solve is infeasible or timed out; never use the existing delete-then-insert path for this engine.
+3. Wire the existing generation UI, amendment/locking, and workload/report views to the draft/published results. Preserve Excel export formats and distinguish weekly and monthly reports.
+4. Run a full 14-section acceptance test with approved current teacher data, all approved subject bounds and duties, and benchmark solve time. The old files contain ambiguities and use old teacher identities; this batch does not claim that the school dataset is already feasible.
+
+The new planner is separate from the current app deliberately: this protects the deployed schedule and allows constraints to be tested before database changes.

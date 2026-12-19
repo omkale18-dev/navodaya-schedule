@@ -1,0 +1,415 @@
+"""One dated planning model for academic classes, remedial, study and duties.
+
+The solver works on atomic student groups and real clock intervals. A combined
+lesson lists every group it serves; split electives use disjoint groups.
+"""
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, timedelta
+import re
+
+from .model import Model
+
+NON_DEMANDING = {
+    "computer", "computer science", "comp", "supw", "art", "music", "pe", "pr",
+    "physical education", "health check", "healthcare", "health care",
+}
+KINDS = {"class", "remedial", "evening", "mod", "holiday_duty"}
+DEFAULT_PERIODS = {
+    "junior": [(460, 500), (540, 580), (580, 620), (620, 655),
+               (655, 690), (700, 740), (740, 780), (780, 820)],
+    "senior": [(460, 500), (500, 540), (580, 620), (620, 655),
+               (655, 690), (700, 740), (740, 780), (780, 820)],
+}
+
+def demanding(name):
+    return re.sub(r"[^a-z0-9]+", " ", name.lower()).strip() not in NON_DEMANDING
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def indexed(rows, label):
+    result = {}
+    for row in rows:
+        key = row["id"]
+        require(isinstance(key, str) and key and key not in result, f"Invalid or duplicate {label} ID: {key}")
+        result[key] = row
+    return result
+
+
+def integer(value, label, low=0, high=100000):
+    require(type(value) is int and low <= value <= high, f"Invalid {label}: {value}")
+    return value
+
+
+def day(value):
+    parsed = date.fromisoformat(value)
+    require(parsed.isoformat() == value, f"Use ISO date: {value}")
+    return parsed
+
+
+def interval(pair):
+    require(len(pair) == 2 and all(type(x) is int for x in pair)
+            and 0 <= pair[0] < pair[1] <= 1440, f"Invalid interval: {pair}")
+    return tuple(pair)
+
+
+@dataclass(frozen=True)
+class Candidate:
+    activity: str
+    teacher: str
+    date: str
+    start: int
+    end: int
+    periods: tuple[tuple[int, int], ...]
+
+
+def build(snapshot):
+    model = Model()
+    teachers = indexed(snapshot["teachers"], "teacher")
+    groups = indexed(snapshot["groups"], "group")
+    subjects = indexed(snapshot["subjects"], "subject")
+    activities = indexed(snapshot["activities"], "activity")
+    calendar = indexed(snapshot["calendar"], "calendar date")
+    for d in calendar:
+        day(d)
+    require(calendar and teachers and groups and activities, "Calendar, teachers, groups and activities are required")
+    for group in groups.values():
+        require(group.get("class_id") and group.get("band") in snapshot.get("periods", DEFAULT_PERIODS),
+                f"Invalid class or band for group {group['id']}")
+    periods = {name: [interval(p) for p in items]
+               for name, items in snapshot.get("periods", DEFAULT_PERIODS).items()}
+    for band, items in periods.items():
+        require(items and len(items) == len(set(items)) and items == sorted(items)
+                and all(a[1] <= b[0] for a, b in zip(items, items[1:])), f"Overlapping or unordered periods: {band}")
+        # The bell schedule is explicit. The long recess is distinct from the staggered breakfast gap.
+        require(any(b[0] - a[1] >= 10 for a, b in zip(items, items[1:])), f"Missing 10-minute recess: {band}")
+    lesson_dates = sorted(d for d, info in calendar.items() if info.get("teaching", False))
+    teaching = set(lesson_dates)
+    policy = snapshot.get("policy", {})
+    daily_limit = integer(policy.get("max_main_daily", 6), "daily teaching maximum", 1, 6)
+    consecutive = integer(policy.get("max_consecutive", 3), "consecutive teaching maximum", 1, 3)
+    difficult_limit = integer(policy.get("max_demanding", 3), "demanding subject maximum", 1, 3)
+    off_limit = integer(policy.get("max_weekly_off_daily", 2), "weekly off maximum", 1, 2)
+    difficult_mode = policy.get("demanding_mode", "distinct")
+    require(difficult_mode in {"distinct", "periods"}, "Invalid demanding_mode")
+    require(policy.get("demanding_scope", "class") in {"class", "group"}, "Invalid demanding_scope")
+    active = {tid for tid, t in teachers.items() if t.get("active", True)}
+    for tid, t in teachers.items():
+        require(set(t.get("subjects", [])) <= subjects.keys(), f"Unknown eligibility subject for {tid}")
+        require(set(t.get("unavailable_dates", [])) <= calendar.keys(), f"Unknown unavailable date for {tid}")
+        for key in ("max_main_weekly", "max_remedial_weekly", "max_evening_weekly"):
+            if key in t:
+                integer(t[key], f"{tid}.{key}")
+    for s in subjects.values():
+        require(isinstance(s.get("name"), str) and bool(s["name"].strip()), "Subject name required")
+
+    candidates = {}
+    by_activity = defaultdict(list)
+    teacher_intervals = defaultdict(list)
+    group_intervals = defaultdict(list)
+    main_cells = defaultdict(list)
+    teacher_main_periods = defaultdict(list)
+    demanding_on_day = defaultdict(lambda: defaultdict(set))
+    subject_day_units = defaultdict(dict)
+    weekly_counts = defaultdict(list)
+    duty_by_day = defaultdict(list)
+    mod_by_day = defaultdict(list)
+    teacher_duties = defaultdict(list)
+    teacher_dates = defaultdict(list)
+
+    def add_candidate(a, tid, d, start, end, block=()):
+        aid, kind = a["id"], a["kind"]
+        c = Candidate(aid, tid, d, start, end, tuple(block))
+        if c in candidates:
+            return
+        i = model.var(f"{aid}/{tid}/{d}/{start}")
+        candidates[c] = i
+        by_activity[aid].append(i)
+        teacher_dates[tid, d].append(i)
+        week = (day(d) - timedelta(days=day(d).weekday())).isoformat()
+        if kind in {"mod", "holiday_duty"}:
+            teacher_duties[tid, d].append(i)
+        if kind == "mod":
+            mod_by_day[d].append(i)
+        else:
+            teacher_intervals[tid, d].append((start, end, i))
+            for gid in a.get("groups", []):
+                group_intervals[gid, d].append((start, end, i))
+        units = len(block) if kind == "class" else 1
+        weekly_counts[tid, week, kind].append((i, units))
+        if kind == "class":
+            for p in block:
+                teacher_main_periods[tid, d].append((p, i))
+                for gid in a["groups"]:
+                    main_cells[gid, d, p].append(i)
+                    subject_day_units[gid, d, a["subject"]][i] = len(block)
+                    subj = subjects[a["subject"]]
+                    if subj.get("demanding", demanding(subj["name"])):
+                        scope = groups[gid]["class_id"] if policy.get("demanding_scope", "class") == "class" else gid
+                        demanding_on_day[scope, d][a["subject"]].add(i)
+        if kind == "holiday_duty":
+            duty_by_day[d].append(i)
+
+    for a in activities.values():
+        aid, kind = a["id"], a["kind"]
+        require(kind in KINDS, f"Unknown activity type: {aid}")
+        gids = a.get("groups", [])
+        require(len(gids) == len(set(gids)) and set(gids) <= groups.keys(), f"Unknown/duplicate groups: {aid}")
+        require(kind not in {"class", "remedial", "evening"} or gids, f"Student groups required: {aid}")
+        subj = a.get("subject")
+        require(subj is None or subj in subjects, f"Unknown subject: {aid}")
+        mode = a.get("mode", "teach" if kind == "class" else "supervise")
+        require(mode in {"teach", "supervise"}, f"Unknown mode: {aid}")
+        require(kind != "class" or mode == "teach", f"Class must be taught: {aid}")
+        require(mode != "teach" or subj in subjects, f"Teaching requires a subject: {aid}")
+        if kind == "remedial" and mode == "teach":
+            require(subjects[subj].get("demanding", demanding(subjects[subj]["name"])),
+                    f"Non-demanding remedial activity must use supervision mode: {aid}")
+        ids = a.get("eligible_teachers", list(active))
+        require(set(ids) <= teachers.keys(), f"Unknown eligible teacher: {aid}")
+        # Supervised residential groups can require staff of a particular gender.
+        # A mixed group must be configured explicitly by its administrator.
+        group_genders = {groups[g].get("gender") for g in gids} - {None, "mixed"}
+        supervision_gender = a.get("gender")
+        if kind == "evening" and len(group_genders) == 1:
+            inferred = next(iter(group_genders))
+            require(supervision_gender in {None, inferred}, f"Contradictory gender requirement: {aid}")
+            supervision_gender = inferred
+        elif kind == "evening" and len(group_genders) > 1:
+            require(supervision_gender is not None, f"Specify supervision eligibility for mixed group: {aid}")
+        eligible = []
+        for tid in sorted(set(ids) & active):
+            t = teachers[tid]
+            if mode == "teach" and subj not in t.get("subjects", []):
+                continue
+            if kind in {"mod", "holiday_duty", "evening", "remedial"} and kind not in t.get("roles", []):
+                continue
+            if supervision_gender and supervision_gender != t.get("gender"):
+                continue
+            eligible.append(tid)
+        allowed_dates = sorted(set(a.get("dates", lesson_dates)))
+        require(set(allowed_dates) <= calendar.keys(), f"Unknown calendar date: {aid}")
+        if kind == "class":
+            date_weeks = {day(d) - timedelta(days=day(d).weekday()) for d in allowed_dates}
+            require(len(date_weeks) == 1, f"Class requirement must specify dates in exactly one week: {aid}")
+        length = integer(a.get("block_periods", 1), f"{aid}.block_periods", 1, 8)
+        require(kind == "class" or length == 1, f"Block periods only apply to class: {aid}")
+        if kind == "class":
+            common = set(periods[groups[gids[0]]["band"]])
+            for g in gids[1:]:
+                common.intersection_update(periods[groups[g]["band"]])
+            possible = sorted(common)
+            windows = [tuple(possible[j:j+length]) for j in range(len(possible)-length+1)
+                       if all(x[1] == y[0] for x, y in zip(possible[j:j+length], possible[j+1:j+length]))]
+        elif kind == "mod":
+            windows = [((0, 1440),)]
+        else:
+            windows = [(interval(p),) for p in a["windows"]]
+        for d in allowed_dates:
+            if kind in {"class", "remedial", "evening"} and d not in teaching:
+                continue
+            if kind == "holiday_duty" and not calendar[d].get("holiday_duty", False):
+                continue
+            for window in windows:
+                for tid in eligible:
+                    if d not in teachers[tid].get("unavailable_dates", []):
+                        add_candidate(a, tid, d, window[0][0], window[-1][1],
+                                      window if kind == "class" else ())
+        lo = integer(a["min_count"], f"{aid}.min_count")
+        hi = integer(a["max_count"], f"{aid}.max_count", lo)
+        target = integer(a.get("target_count", (lo + hi + 1)//2), f"{aid}.target_count", lo, hi)
+        weight = integer(a.get("priority", 3 if kind == "class" else 2), f"{aid}.priority", 1, 100)
+        terms = [(i, length) for i in by_activity[aid]]
+        model.add(terms, lo, hi, f"{aid}: curriculum requirement")
+        # Soft deviation allows the engine to select the weekly counts within approved bounds.
+        over = model.var(f"{aid}/over_target", 0, hi, weight * 20)
+        under = model.var(f"{aid}/under_target", 0, hi, weight * 20)
+        model.add(terms + [(over, -1), (under, 1)], target, target, f"{aid}: target")
+
+    # Geometric conflict checking, including staggered P2 and all supervision intervals.
+    def no_overlap(entries, label):
+        edges = sorted({t for start, end, _ in entries for t in (start, end)})
+        for start, end in zip(edges, edges[1:]):
+            busy = {i for a, b, i in entries if a < end and start < b}
+            if len(busy) > 1:
+                model.count(busy, hi=1, label=label)
+    for key, entries in teacher_intervals.items():
+        no_overlap(entries, f"teacher overlap {key}")
+    for key, entries in group_intervals.items():
+        no_overlap(entries, f"student overlap {key}")
+    if policy.get("fill_all_academic", True):
+        for gid, group in groups.items():
+            for d in lesson_dates:
+                for p in periods[group["band"]]:
+                    model.count(main_cells[gid, d, p], 1, 1, f"uncovered class {gid}/{d}/{p}")
+    for (tid, d), assignments in teacher_main_periods.items():
+        model.count([i for _, i in assignments], hi=daily_limit, label=f"daily cap {tid}/{d}")
+        # Avoid routinely filling every teacher to the daily maximum.
+        strain = model.var(f"daily_strain/{tid}/{d}", 0, daily_limit, 2)
+        model.add([(i, 1) for _, i in assignments] + [(strain, -1)],
+                  hi=min(4, daily_limit), label=f"daily strain {tid}/{d}")
+        # Four contiguous real intervals violate a three-period run. Recess/free slots reset the run.
+        by_period = defaultdict(list)
+        for p, i in assignments:
+            by_period[p].append(i)
+        occupied = {p: model.var(f"busy/{tid}/{d}/{p[0]}") for p in by_period}
+        for p, indices in by_period.items():
+            model.add([(i, 1) for i in indices] + [(occupied[p], -1)], 0, 0, f"busy {tid}/{d}/{p}")
+        def walk(chain):
+            if len(chain) == consecutive + 1:
+                model.count([occupied[p] for p in chain], hi=consecutive, label=f"consecutive cap {tid}/{d}")
+                return
+            for p in by_period:
+                if p[0] == chain[-1][1]:
+                    walk(chain + [p])
+        for p in by_period:
+            walk([p])
+
+    # Spread each subject through the week. Consecutive practical blocks of two
+    # incur no penalty; more than two periods of one subject in a day is allowed
+    # only at a soft cost when necessary to satisfy coverage and curriculum.
+    for (gid, d, sid), units in subject_day_units.items():
+        overload = model.var(f"subject_daily_excess/{gid}/{d}/{sid}", 0, sum(units.values()), 3)
+        model.add(list(units.items()) + [(overload, -1)], hi=2,
+                  label=f"subject distribution {gid}/{d}/{sid}")
+
+    block_size = {i: len(c.periods) for c, i in candidates.items()}
+    for (scope, d), subjects_used in demanding_on_day.items():
+        if difficult_mode == "distinct":
+            flags = []
+            for sid, indices in subjects_used.items():
+                flag = model.var(f"demanding/{scope}/{d}/{sid}")
+                flags.append(flag)
+                for i in indices:
+                    model.add([(i, 1), (flag, -1)], hi=0, label="demanding flag")
+                model.add([(flag, 1)] + [(i, -1) for i in indices], hi=0, label="demanding flag")
+            model.count(flags, hi=difficult_limit, label=f"demanding cap {scope}/{d}")
+        else:
+            model.add([(i, block_size[i]) for i in set().union(*subjects_used.values())],
+                      hi=difficult_limit, label=f"demanding period cap {scope}/{d}")
+
+    weeks = sorted({(day(d) - timedelta(days=day(d).weekday())).isoformat() for d in calendar})
+    for week in weeks:
+        for tid in active:
+            t = teachers[tid]
+            for kind, cap_key in (("class", "max_main_weekly"), ("remedial", "max_remedial_weekly"),
+                                  ("evening", "max_evening_weekly")):
+                if cap_key in t:
+                    model.add(weekly_counts[tid, week, kind], hi=t[cap_key], label=f"weekly {kind} cap {tid}/{week}")
+
+    # Duty roles are all-day designations; individual MOD can still teach.
+    for d in calendar:
+        model.count(mod_by_day[d], hi=1, label=f"one MOD {d}")
+        if calendar[d].get("require_mod", False):
+            model.count(mod_by_day[d], 1, 1, f"MOD coverage {d}")
+        if calendar[d].get("holiday_duty", False):
+            team_size = integer(calendar[d].get("holiday_team_size", 6), f"{d} holiday team size", 1)
+            model.count(duty_by_day[d], team_size, team_size, f"holiday team {d}")
+        for tid in active:
+            model.count(teacher_duties[tid, d], hi=1, label=f"one residential duty {tid}/{d}")
+
+    # Every holiday duty earns one compensatory day in the next Monday–Sunday week.
+    off_vars = {}
+    by_off_day = defaultdict(list)
+    by_teacher_off = defaultdict(list)
+    for c, i in candidates.items():
+        if activities[c.activity]["kind"] != "holiday_duty":
+            continue
+        monday = day(c.date) + timedelta(days=7 - day(c.date).weekday())
+        eligible_days = [d for d in lesson_dates if monday <= day(d) < monday + timedelta(days=7)
+                         and d not in teachers[c.teacher].get("unavailable_dates", [])]
+        earned = []
+        for d in eligible_days:
+            # Feasibility of classroom coverage determines which day can be used.
+            v = model.var(f"off/{c.activity}/{c.teacher}/{c.date}/{d}")
+            off_vars[(c, d)] = v
+            earned.append(v)
+            by_off_day[d].append(v)
+            by_teacher_off[c.teacher, d].append(v)
+        model.add([(v, 1) for v in earned] + [(i, -1)], 0, 0, f"earned off {c}")
+    for d, indices in by_off_day.items():
+        model.count(indices, hi=off_limit, label=f"weekly off limit {d}")
+    for (tid, d), indices in by_teacher_off.items():
+        model.count(indices, hi=1, label=f"one compensatory credit per teacher/day {tid}/{d}")
+        for i in teacher_dates[tid, d]:
+            model.add([(v, 1) for v in indices] + [(i, 1)], hi=1, label=f"off availability {tid}/{d}")
+    for lock in snapshot.get("locked_weekly_off", []):
+        match = [v for (c, d), v in off_vars.items()
+                 if (c.teacher, c.date, d) == (lock["teacher"], lock["duty_date"], lock["date"])]
+        require(match, f"Invalid locked weekly off: {lock}")
+        model.count(match, 1, 1, f"locked weekly off {lock}")
+
+    # Separately qualified substitutes are automatically selected from each activity's eligible list.
+    # Critical subject pairs should not lose their specialist teachers on the same day.
+    physics = [sid for sid, s in subjects.items() if s["name"].strip().lower() == "physics"]
+    chemistry = [sid for sid, s in subjects.items() if s["name"].strip().lower() == "chemistry"]
+    default_pairs = [[p, c] for p in physics for c in chemistry]
+    for pair in policy.get("critical_subject_pairs", default_pairs):
+        require(len(pair) == 2 and set(pair) <= subjects.keys(), f"Invalid critical subject pair: {pair}")
+        for d in lesson_dates:
+            a_teachers = {t for t in active if pair[0] in teachers[t].get("subjects", [])}
+            b_teachers = {t for t in active if pair[1] in teachers[t].get("subjects", [])}
+            for a in a_teachers:
+                for b in b_teachers - {a}:
+                    model.count(by_teacher_off[a, d] + by_teacher_off[b, d], hi=1,
+                                label=f"critical subjects off together {pair}/{d}")
+
+    # Locked events are not silently dropped on regeneration.
+    for lock in snapshot.get("locked", []):
+        match = [i for c, i in candidates.items()
+                 if (c.activity, c.teacher, c.date, c.start) ==
+                 (lock["activity"], lock["teacher"], lock["date"], lock["start"])]
+        require(len(match) == 1, f"Invalid/ambiguous locked assignment: {lock}")
+        model.count(match, 1, 1, f"locked assignment {lock}")
+
+    # Balance workload by penalizing maximum load within each staff role pool;
+    # optional existing duty counts are included for cross-month fairness.
+    for week in weeks:
+        for kind, cap in (("class", 36), ("remedial", 12), ("evening", 6), ("mod", 7), ("holiday_duty", 7)):
+            pool = sorted({c.teacher for c in candidates if activities[c.activity]["kind"] == kind
+                           and (day(c.date) - timedelta(days=day(c.date).weekday())).isoformat() == week})
+            if not pool:
+                continue
+            history = {tid: integer(teachers[tid].get("duty_history", {}).get(kind, 0), "duty history")
+                       if kind in {"mod", "holiday_duty"} else 0 for tid in pool}
+            peak = model.var(f"peak/{week}/{kind}", 0, max(history.values()) + max(
+                cap, max(sum(n for _, n in weekly_counts[tid, week, kind]) for tid in pool)), 1)
+            for tid in pool:
+                model.add(weekly_counts[tid, week, kind] + [(peak, -1)], hi=-history[tid],
+                          label=f"balanced workload {tid}/{week}/{kind}")
+    return model, candidates, off_vars
+
+
+def result(snapshot, values, model, candidates, offs, status):
+    if values is None:
+        return {"status": status, "assignments": [], "weekly_off": [],
+                "message": "No verified schedule. Keep the existing published timetable."}
+    errors = model.check(values)
+    if errors:
+        raise ValueError("Invalid solution: " + "; ".join(errors[:10]))
+    activities = indexed(snapshot["activities"], "activity")
+    assignments = [{"activity": c.activity, "kind": activities[c.activity]["kind"],
+                    "teacher": c.teacher, "date": c.date, "start": c.start, "end": c.end,
+                    "groups": activities[c.activity].get("groups", []),
+                    "subject": activities[c.activity].get("subject"),
+                    "period_count": len(c.periods)} for c, i in candidates.items() if values[i]]
+    weekly_off = [{"teacher": c.teacher, "duty_date": c.date, "date": d}
+                  for (c, d), i in offs.items() if values[i]]
+    workload = defaultdict(lambda: defaultdict(int))
+    for a in assignments:
+        workload[a["teacher"]][a["kind"]] += a["period_count"] if a["kind"] == "class" else 1
+    for a in weekly_off:
+        workload[a["teacher"]]["weekly_off"] += 1
+    return {"status": status, "assignments": sorted(assignments, key=lambda a: (a["date"], a["start"], a["activity"])),
+            "weekly_off": sorted(weekly_off, key=lambda a: (a["date"], a["teacher"])),
+            "workload": {tid: dict(counts) for tid, counts in workload.items()}}
+
+
+def solve(snapshot, seconds=30):
+    model, candidates, offs = build(snapshot)
+    status, values = model.solve(seconds)
+    return result(snapshot, values, model, candidates, offs, status)
