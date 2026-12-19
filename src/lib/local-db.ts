@@ -1,7 +1,9 @@
 import type { Database } from "@/integrations/supabase/types";
 
 type Tables = Database["public"]["Tables"];
-type TableName = keyof Tables;
+// The deprecated demo store never handles authenticated, versioned schedules.
+type TableName = "academic_years" | "teachers" | "classes" | "subjects" |
+  "class_subjects" | "timetable_slots" | "workload_tracker";
 type Row<T extends TableName> = Tables[T]["Row"];
 type Insert<T extends TableName> = Tables[T]["Insert"];
 type Update<T extends TableName> = Tables[T]["Update"];
