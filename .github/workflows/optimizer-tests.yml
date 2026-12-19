@@ -39,7 +39,9 @@ jobs:
           node-version: '22'
           cache: npm
       - run: node --experimental-strip-types scripts/test-schedule-plan.mjs
-      - run: npm ci
+      - run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - run: git diff -- package-lock.json
+      - run: npm ci --no-audit --no-fund
       - run: npm run build
   database:
     runs-on: ubuntu-latest
