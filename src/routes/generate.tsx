@@ -145,12 +145,14 @@ function GeneratePage() {
               onChange={e=>edit(p=>{p.activities[i][key]=Number(e.target.value);})}/></td>)}
           </tr>)}</tbody>
         </table></div>}
-        {showTeachers && <div className="overflow-x-auto max-h-[420px]"><table className="w-full text-sm"><thead className="sticky top-0 bg-muted"><tr className="text-left">{["Teacher","Gender",...roleNames.map(r=>r[1])].map(h=><th className="p-2" key={h}>{h}</th>)}</tr></thead>
+        {showTeachers && <div className="overflow-x-auto max-h-[420px]"><table className="w-full text-sm"><thead className="sticky top-0 bg-muted"><tr className="text-left">{["Teacher","Gender",...roleNames.map(r=>r[1]),"Class cap","Remedial cap","Evening cap"].map(h=><th className="p-2" key={h}>{h}</th>)}</tr></thead>
           <tbody>{plan.teachers.map((t,i)=><tr className="border-t" key={t.id}>
             <td className="p-2">{teacherMap.get(t.id)?.code} — {teacherMap.get(t.id)?.full_name}</td>
             <td className="p-2"><select className={inputClass} value={t.gender??""} onChange={e=>edit(p=>{p.teachers[i].gender=(e.target.value||undefined) as typeof t.gender;})}>
               <option value="">Unconfirmed</option><option value="male">Male</option><option value="female">Female</option></select></td>
             {roleNames.map(([k])=><td key={k} className="p-2"><input type="checkbox" aria-label={k+" "+t.id} disabled={!t.active} checked={t.roles.includes(k)} onChange={e=>edit(p=>{const roles=p.teachers[i].roles;p.teachers[i].roles=e.target.checked?[...new Set<Kind>([...roles,k])]:roles.filter(r=>r!==k);})}/></td>)}
+            {(["max_main_weekly","max_remedial_weekly","max_evening_weekly"] as const).map(key=><td key={key} className="p-2"><input aria-label={key+" "+t.id} className={inputClass+" w-20"} type="number" min={0} value={t[key]??""}
+              onChange={e=>edit(p=>{p.teachers[i][key]=e.target.value===""?undefined:Number(e.target.value);})}/></td>)}
           </tr>)}</tbody>
         </table></div>}
       </>}

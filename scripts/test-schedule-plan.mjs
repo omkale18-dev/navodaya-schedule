@@ -35,4 +35,8 @@ const parallel=structuredClone(master);parallel.mappings[0].allocations=[{teache
 assert.throws(()=>validatePlan(plan,parallel),/Configure split student groups/);
 const noEvening=structuredClone(plan);noEvening.activities=noEvening.activities.filter(a=>a.kind!=="evening");
 assert.throws(()=>validatePlan(noEvening,master),/Missing evening study/);
+const noRemedial=structuredClone(plan);noRemedial.choice_sets=noRemedial.choice_sets.slice(1);
+assert.throws(()=>validatePlan(noRemedial,master),/Missing required remedial session/);
+const noDuty=structuredClone(plan);noDuty.activities=noDuty.activities.filter(a=>a.id!=="holiday:Aravali");
+assert.throws(()=>validatePlan(noDuty,master),/six separate holiday-duty roles/);
 console.log("PASS: live IDs, calendar, all five modules, subject bounds, approval safeguards, hard rules and unresolved split rejection");

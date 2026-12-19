@@ -23,7 +23,7 @@ export type Lock = { activity: string; teacher: string; date: string; start: num
 export type Plan = {
   teachers: PlanTeacher[]; subjects: { id: string; name: string; demanding?: boolean }[];
   groups: Group[];
-  calendar: { id: string; teaching?: boolean; holiday_duty?: boolean; holiday_team_size?: number; require_mod?: boolean }[];
+  calendar: { id: string; teaching?: boolean; holiday_duty?: boolean; holiday_team_size?: number; require_mod?: boolean; require_remedial?: boolean }[];
   activities: Activity[];
   choice_sets?: { id: string; activities: string[]; count: number }[];
   policy?: Record<string, string | number | boolean | string[][] | undefined>;
@@ -169,7 +169,7 @@ export function makePlan(master: Master, monday: string): { plan: Plan; warnings
   if (!master.mappings.length) warnings.push("No approved class-subject mappings exist. Import or configure them first.");
   const plan: Plan = { teachers, subjects, groups,
     calendar: [{ id: holiday, holiday_duty: true, holiday_team_size: 6 },
-      ...days.map(id => ({ id, teaching: true, require_mod: true }))],
+      ...days.map((id, i) => ({ id, teaching: true, require_mod: true, require_remedial: i < 5 }))],
     activities, choice_sets: choices, policy: { max_main_daily: 6, max_consecutive: 3, max_demanding: 3,
       max_weekly_off_daily: 2, demanding_mode: "distinct", fill_all_academic: true } };
   return { plan, warnings };
@@ -253,12 +253,24 @@ export function validatePlan(raw: unknown, master: Master): Plan {
   for (const d of p.calendar.filter(d => d.teaching)) {
     must(d.require_mod === true && p.activities.some(a => a.kind === "mod" && a.dates.includes(d.id)), "MOD coverage required: " + d.id);
     for (const g of p.groups) {
-      must(p.activities.some(a => a.kind === "evening" && a.dates.includes(d.id) && a.groups?.includes(g.id) && a.min_count > 0),
+      must(p.activities.some(a => a.kind === "evening" && a.dates.length === 1 && a.dates[0] === d.id && a.groups?.includes(g.id) && a.min_count > 0),
         "Missing evening study for " + g.label + " on " + d.id);
+      if (d.require_remedial !== false && new Date(d.id).getUTCDay() !== 6) {
+        const mandatory = p.activities.some(a => a.kind === "remedial" && a.dates.length === 1 &&
+          a.dates[0] === d.id && a.groups?.includes(g.id) && a.min_count > 0);
+        const choice = p.choice_sets?.some(c => c.count >= 1 && c.activities.length > 0 && c.activities.every(id => {
+          const a = p.activities.find(a => a.id === id);
+          return a?.kind === "remedial" && a.dates.length === 1 && a.dates[0] === d.id && a.groups?.includes(g.id);
+        }));
+        must(mandatory || choice, "Missing required remedial session for " + g.label + " on " + d.id);
+      }
     }
   }
   for (const d of p.calendar.filter(d => d.holiday_duty)) {
     must(d.holiday_team_size === undefined || d.holiday_team_size === 6, "Holiday team must have six members");
+    const roles = p.activities.filter(a => a.kind === "holiday_duty" && a.dates.length === 1 && a.dates[0] === d.id &&
+      a.min_count === 1 && a.max_count === 1);
+    must(roles.length === 6, "Specify six separate holiday-duty roles on " + d.id);
   }
   must(p.activities.some(a => a.kind === "remedial"), "Remedial activities required");
   must(p.activities.some(a => a.kind === "holiday_duty") || !p.calendar.some(d => d.holiday_duty), "Holiday duties required on marked dates");
