@@ -45,7 +45,7 @@ jobs:
           cache-dependency-path: optimizer/requirements.txt
       - run: python -m pip install -r optimizer/requirements.txt
       - run: node --experimental-strip-types scripts/test-schedule-school.mjs /tmp/synthetic-school.json
-      - run: python -m optimizer.acceptance /tmp/synthetic-school.json --seconds 45
+      - run: python -m optimizer.acceptance /tmp/synthetic-school.json --seconds 45 --regenerate
   app:
     runs-on: ubuntu-latest
     steps:

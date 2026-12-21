@@ -249,6 +249,25 @@ export function preflight(p:Plan):PlanIssue[] {
     (a.kind!=="class"||t.max_main_weekly===undefined||t.max_main_weekly>0)&&
     (a.kind!=="remedial"||t.max_remedial_weekly===undefined||t.max_remedial_weekly>0)&&
     (a.kind!=="evening"||t.max_evening_weekly===undefined||t.max_evening_weekly>0));
+  // Each mandatory class requirement consumes teacher periods once, even
+  // for combined groups. Compare minimum demand to an optimistic upper
+  // bound on qualified/available staffing; this cannot reject a feasible plan.
+  const subjectLoad=new Map<string,{subject:string;week:string;needed:number;staff:Map<string,Set<string>>}>();
+  for(const a of p.activities.filter(a=>a.kind==="class"&&a.subject&&a.dates.length)){
+    const subject=a.subject!, week=weekStart(a.dates[0]), key=subject+":"+week;
+    const row=subjectLoad.get(key)??{subject,week,needed:0,staff:new Map<string,Set<string>>()};
+    row.needed+=a.min_count;
+    for(const t of elig(a)){
+      const available=row.staff.get(t.id)??new Set<string>();
+      for(const d of a.dates)if(dates.includes(d)&&!t.unavailable_dates?.includes(d))available.add(d);
+      row.staff.set(t.id,available);
+    }
+    subjectLoad.set(key,row);
+  }
+  for(const row of subjectLoad.values()){
+    const cap=[...row.staff].reduce((n,[id,days])=>n+Math.min(days.size*6,active.find(t=>t.id===id)?.max_main_weekly??Infinity),0);
+    if(row.needed>cap)push("staff",`${p.subjects.find(s=>s.id===row.subject)?.name??row.subject}: need at least ${row.needed} teaching periods in week ${row.week}, but available qualified capacity is at most ${cap}.`);
+  }
   for(const a of p.activities) {
     const label=p.subjects.find(s=>s.id===a.subject)?.name??(a.kind==="holiday_duty"?(a.label??a.id.replace(/^holiday:/,"")):a.kind.replace("_"," "));
     if(!Number.isSafeInteger(a.min_count)||!Number.isSafeInteger(a.max_count)||a.min_count<0||a.max_count<a.min_count||(a.target_count!==undefined&&(a.target_count<a.min_count||a.target_count>a.max_count)))

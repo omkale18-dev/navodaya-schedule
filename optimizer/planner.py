@@ -87,6 +87,8 @@ def build(snapshot):
                 and all(a[1] <= b[0] for a, b in zip(items, items[1:])), f"Overlapping or unordered periods: {band}")
         # The bell schedule is explicit. The long recess is distinct from the staggered breakfast gap.
         require(any(b[0] - a[1] >= 10 for a, b in zip(items, items[1:])), f"Missing 10-minute recess: {band}")
+    parsed_dates = {d: day(d) for d in calendar}
+    week_of = {d: (value-timedelta(days=value.weekday())).isoformat() for d,value in parsed_dates.items()}
     lesson_dates = sorted(d for d, info in calendar.items() if info.get("teaching", False))
     teaching = set(lesson_dates)
     policy = snapshot.get("policy", {})
@@ -131,7 +133,7 @@ def build(snapshot):
         candidates[c] = i
         by_activity[aid].append(i)
         teacher_dates[tid, d].append(i)
-        week = (day(d) - timedelta(days=day(d).weekday())).isoformat()
+        week = week_of[d]
         if kind in {"mod", "holiday_duty"}:
             teacher_duties[tid, d].append(i)
         if kind == "mod":
@@ -195,7 +197,7 @@ def build(snapshot):
         allowed_dates = sorted(set(a.get("dates", lesson_dates)))
         require(set(allowed_dates) <= calendar.keys(), f"Unknown calendar date: {aid}")
         if kind == "class":
-            date_weeks = {day(d) - timedelta(days=day(d).weekday()) for d in allowed_dates}
+            date_weeks = {week_of[d] for d in allowed_dates}
             require(len(date_weeks) == 1, f"Class requirement must specify dates in exactly one week: {aid}")
         length = integer(a.get("block_periods", 1), f"{aid}.block_periods", 1, 8)
         require(kind == "class" or length == 1, f"Block periods only apply to class: {aid}")
@@ -227,9 +229,15 @@ def build(snapshot):
         terms = [(i, length) for i in by_activity[aid]]
         model.add(terms, lo, hi, f"{aid}: curriculum requirement")
         # Soft deviation allows the engine to select the weekly counts within approved bounds.
-        over = model.var(f"{aid}/over_target", 0, hi, weight * 20)
-        under = model.var(f"{aid}/under_target", 0, hi, weight * 20)
-        model.add(terms + [(over, -1), (under, 1)], target, target, f"{aid}: target")
+        if lo == hi:
+            pass  # fixed count has no target deviation
+        elif target == 0:
+            for i, units in terms:
+                model.costs[i] += units * weight * 20
+        else:
+            over = model.var(f"{aid}/over_target", 0, hi-target, weight * 20)
+            under = model.var(f"{aid}/under_target", 0, target-lo, weight * 20)
+            model.add(terms + [(over, -1), (under, 1)], target, target, f"{aid}: target")
 
     # Exactly one approved alternative can satisfy a session requirement
     # (e.g. a remedial subject lesson or supervised self-study).
@@ -303,7 +311,7 @@ def build(snapshot):
             model.add([(i, block_size[i]) for i in set().union(*subjects_used.values())],
                       hi=difficult_limit, label=f"demanding period cap {scope}/{d}")
 
-    weeks = sorted({(day(d) - timedelta(days=day(d).weekday())).isoformat() for d in calendar})
+    weeks = sorted(set(week_of.values()))
     for week in weeks:
         for tid in active:
             t = teachers[tid]
@@ -327,21 +335,26 @@ def build(snapshot):
     off_vars = {}
     by_off_day = defaultdict(list)
     by_teacher_off = defaultdict(list)
+    # A teacher can serve only one holiday role on a date. The off entitlement
+    # depends on teacher + holiday date, not on which house role wins.
+    duty_credits = defaultdict(list)
     for c, i in candidates.items():
-        if activities[c.activity]["kind"] != "holiday_duty":
-            continue
-        monday = day(c.date) + timedelta(days=7 - day(c.date).weekday())
-        eligible_days = [d for d in lesson_dates if monday <= day(d) < monday + timedelta(days=7)
-                         and d not in teachers[c.teacher].get("unavailable_dates", [])]
+        if activities[c.activity]["kind"] == "holiday_duty":
+            duty_credits[c.teacher,c.date].append(i)
+    for (tid, duty_date), duty_indices in duty_credits.items():
+        holiday = parsed_dates[duty_date]
+        monday = holiday + timedelta(days=7-holiday.weekday())
+        eligible_days = [d for d in lesson_dates if monday <= parsed_dates[d] < monday+timedelta(days=7)
+                         and d not in teachers[tid].get("unavailable_dates",[])]
         earned = []
         for d in eligible_days:
-            # Feasibility of classroom coverage determines which day can be used.
-            v = model.var(f"off/{c.activity}/{c.teacher}/{c.date}/{d}")
-            off_vars[(c, d)] = v
+            v = model.var(f"off/{tid}/{duty_date}/{d}")
+            off_vars[tid,duty_date,d] = v
             earned.append(v)
             by_off_day[d].append(v)
-            by_teacher_off[c.teacher, d].append(v)
-        model.add([(v, 1) for v in earned] + [(i, -1)], 0, 0, f"earned off {c}")
+            by_teacher_off[tid,d].append(v)
+        model.add([(v,1) for v in earned]+[(i,-1) for i in duty_indices],0,0,
+                  f"earned off {tid}/{duty_date}")
     for d, indices in by_off_day.items():
         model.count(indices, hi=off_limit, label=f"weekly off limit {d}")
     for (tid, d), indices in by_teacher_off.items():
@@ -349,8 +362,8 @@ def build(snapshot):
         for i in teacher_dates[tid, d]:
             model.add([(v, 1) for v in indices] + [(i, 1)], hi=1, label=f"off availability {tid}/{d}")
     for lock in snapshot.get("locked_weekly_off", []):
-        match = [v for (c, d), v in off_vars.items()
-                 if (c.teacher, c.date, d) == (lock["teacher"], lock["duty_date"], lock["date"])]
+        match = [v for key,v in off_vars.items()
+                 if key == (lock["teacher"],lock["duty_date"],lock["date"])]
         require(match, f"Invalid locked weekly off: {lock}")
         model.count(match, 1, 1, f"locked weekly off {lock}")
 
@@ -381,8 +394,7 @@ def build(snapshot):
     # optional existing duty counts are included for cross-month fairness.
     for week in weeks:
         for kind, cap in (("class", 36), ("remedial", 12), ("evening", 6), ("mod", 7), ("holiday_duty", 7)):
-            pool = sorted({c.teacher for c in candidates if activities[c.activity]["kind"] == kind
-                           and (day(c.date) - timedelta(days=day(c.date).weekday())).isoformat() == week})
+            pool = sorted(tid for tid in active if weekly_counts.get((tid,week,kind)))
             if not pool:
                 continue
             history = {tid: integer(teachers[tid].get("duty_history", {}).get(kind, 0), "duty history")
@@ -395,10 +407,82 @@ def build(snapshot):
     return model, candidates, off_vars
 
 
+def definite_shortages(snapshot, candidates, offs):
+    """Necessary capacity checks only. No rule relaxation or heuristic rejection.
+
+    Return concise causes when infeasibility can already be proven by missing
+    candidates, required coverage, or insufficient subject staffing capacity.
+    Passing these checks does not prove the whole schedule is feasible.
+    """
+    activities = indexed(snapshot["activities"], "activity")
+    teachers = indexed(snapshot["teachers"], "teacher")
+    subjects = indexed(snapshot["subjects"], "subject")
+    groups = indexed(snapshot["groups"], "group")
+    calendar = indexed(snapshot["calendar"], "date")
+    policy = snapshot.get("policy", {})
+    slots = {band:[tuple(p) for p in rows] for band,rows in snapshot.get("periods",DEFAULT_PERIODS).items()}
+    teaching = [d for d,info in calendar.items() if info.get("teaching")]
+    weeks = {d:(day(d)-timedelta(days=day(d).weekday())).isoformat() for d in calendar}
+    by_a = defaultdict(list)
+    cells = set()
+    subject_staff_dates = defaultdict(lambda: defaultdict(set))
+    minimums = defaultdict(int)
+    holiday_staff = defaultdict(set)
+    eligible_credit = {(t,duty) for t,duty,_ in offs}
+    issues = []
+    def add(message):
+        if message not in issues and len(issues)<8:
+            issues.append(message)
+    for c in candidates:
+        by_a[c.activity].append(c)
+        a = activities[c.activity]
+        if a["kind"] == "class":
+            for g in a["groups"]:
+                cells.update((g,c.date,p) for p in c.periods)
+            subject_staff_dates[a["subject"],weeks[c.date]][c.teacher].add(c.date)
+        if a["kind"] == "holiday_duty" and (c.teacher,c.date) in eligible_credit:
+            holiday_staff[c.date].add(c.teacher)
+    for a in activities.values():
+        kind = a["kind"]
+        label = subjects.get(a.get("subject"),{}).get("name") or a.get("label") or kind.replace("_"," ")
+        possible = sum(len(c.periods) if kind=="class" else 1 for c in by_a[a["id"]])
+        if a["min_count"] > possible:
+            add(f"Not enough eligible, available assignments for {label} ({', '.join(a.get('dates',[])[:2])}).")
+        activity_dates=a.get("dates",teaching)
+        if kind=="class" and activity_dates:
+            minimums[a["subject"],weeks[activity_dates[0]]] += a["min_count"]
+    for (sid,w), needed in minimums.items():
+        available = sum(min(teachers[tid].get("max_main_weekly", len(dates)*policy.get("max_main_daily",6)),
+                            len(dates)*policy.get("max_main_daily",6))
+                        for tid, dates in subject_staff_dates[sid,w].items())
+        if available < needed:
+            add(f"{subjects[sid]['name']}: at least {needed} teacher periods required in week {w}, but eligible capacity is at most {available}.")
+    for d,info in calendar.items():
+        if info.get("holiday_duty") and len(holiday_staff[d])<info.get("holiday_team_size",6):
+            add(f"{d}: only {len(holiday_staff[d])} eligible holiday-duty staff can earn an available compensatory off; {info.get('holiday_team_size',6)} required.")
+    for choice in snapshot.get("choice_sets",[]):
+        if sum(len(by_a[aid]) for aid in choice["activities"]) < choice.get("count",1):
+            a=activities[choice["activities"][0]]
+            add(f"No eligible teacher/time for a required {a['kind'].replace('_',' ')} choice on {a.get('dates',teaching)[0]}.")
+    if policy.get("fill_all_academic",True):
+        for d in teaching:
+            missing=sum((gid,d,p) not in cells for gid,g in groups.items() for p in slots[g["band"]])
+            if missing:
+                add(f"{d}: {missing} student-group academic slots have no eligible assignment.")
+    return issues
+
+
 def result(snapshot, values, model, candidates, offs, status):
     if values is None:
-        return {"status": status, "assignments": [], "weekly_off": [],
-                "message": "No verified schedule. Keep the existing published timetable."}
+        diagnostics = definite_shortages(snapshot,candidates,offs) if status=="INFEASIBLE" else []
+        if status=="UNKNOWN":
+            message = "No verified schedule was found within the solve time. This does not prove infeasibility. Review eligibility, locks and period ranges, then retry."
+        elif status=="INFEASIBLE":
+            message = "No schedule can satisfy all approved rules. " + (" ".join(diagnostics[:2]) if diagnostics else "Review staffing availability, subject ranges, locks and duty/leave coverage.")
+        else:
+            message = "The scheduler could not verify this input. Check the plan configuration."
+        return {"status": status, "assignments": [], "weekly_off": [], "diagnostics": diagnostics,
+                "message": message+" Existing published timetable unchanged."}
     errors = model.check(values)
     if errors:
         raise ValueError("Invalid solution: " + "; ".join(errors[:10]))
@@ -409,8 +493,8 @@ def result(snapshot, values, model, candidates, offs, status):
                     "subject": activities[c.activity].get("subject"),
                     "mode": activities[c.activity].get("mode", "teach" if activities[c.activity]["kind"] == "class" else "supervise"),
                     "period_count": len(c.periods)} for c, i in candidates.items() if values[i]]
-    weekly_off = [{"teacher": c.teacher, "duty_date": c.date, "date": d}
-                  for (c, d), i in offs.items() if values[i]]
+    weekly_off = [{"teacher": tid, "duty_date": duty_date, "date": d}
+                  for (tid,duty_date,d), i in offs.items() if values[i]]
     workload = defaultdict(lambda: defaultdict(int))
     for a in assignments:
         workload[a["teacher"]][a["kind"]] += a["period_count"] if a["kind"] == "class" else 1
@@ -423,5 +507,7 @@ def result(snapshot, values, model, candidates, offs, status):
 
 def solve(snapshot, seconds=30):
     model, candidates, offs = build(snapshot)
+    if definite_shortages(snapshot,candidates,offs):
+        return result(snapshot,None,model,candidates,offs,"INFEASIBLE")
     status, values = model.solve(seconds)
     return result(snapshot, values, model, candidates, offs, status)

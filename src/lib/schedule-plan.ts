@@ -44,6 +44,7 @@ export type ReportMetadata = {
 export type SolveResult = {
   status: "OPTIMAL" | "FEASIBLE" | string;
   message?: string;
+  diagnostics?: string[];
   assignments: Assignment[];
   weekly_off: { teacher: string; date: string; duty_date: string }[];
   workload?: Record<string, Partial<Record<Kind | "weekly_off", number>>>;

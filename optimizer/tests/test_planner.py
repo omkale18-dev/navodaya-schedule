@@ -88,6 +88,9 @@ class SchedulerTests(unittest.TestCase):
 
     def test_all_five_modules_and_coverage(self):
         s = fixture()
+        # Make substitution necessary rather than relying on a solver's tie-break.
+        s["teachers"][0]["max_main_weekly"] = 2
+        s["activities"][0]["min_count"] = 3
         out = run(s)
         self.assertIn(out["status"], ["OPTIMAL", "FEASIBLE"])
         self.assertEqual({a["kind"] for a in out["assignments"]}, {"class", "remedial", "evening", "mod", "holiday_duty"})

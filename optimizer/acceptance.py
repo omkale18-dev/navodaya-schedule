@@ -5,13 +5,14 @@ solver's own constraint matrix). Run against a reviewed synthetic or local
 approved snapshot; never commit a real staff roster or generated schedule.
 """
 from collections import Counter, defaultdict
+from copy import deepcopy
 import argparse
 from datetime import date, timedelta
 import json
 from pathlib import Path
 import time
 
-from .planner import DEFAULT_PERIODS, build, demanding, result
+from .planner import DEFAULT_PERIODS, build, demanding, result, solve
 
 
 def week(d):
@@ -190,7 +191,8 @@ def benchmark(snapshot, seconds, name):
     out = result(snapshot, values, model, candidates, offs, status)
     measurements = {"case":name,"status":status, "build_seconds":round(after_build-start,3),
                     "solve_and_verify_seconds":round(time.monotonic()-after_build,3),
-                    "candidates":len(candidates), "variables":len(model.names),"constraints":len(model.rows)}
+                    "candidates":len(candidates), "variables":len(model.names),"constraints":len(model.rows),
+                    **model.last_solve_stats}
     print("BENCHMARK", json.dumps(measurements),flush=True)
     if status not in {"OPTIMAL","FEASIBLE"}:
         raise AssertionError(f"{name}: no verified schedule in {seconds} seconds: {status}")
@@ -204,6 +206,7 @@ def main():
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("--seconds",type=int,default=45)
     parser.add_argument("--output",type=Path,help="Optional local result file (do not commit real data)")
+    parser.add_argument("--regenerate",action="store_true",help="Also test a new absence with existing locks and an impossible staffing case (synthetic fixture only)")
     args=parser.parse_args()
     if not 1<=args.seconds<=45:
         parser.error("Use the production solve budget (1–45 seconds)")
@@ -211,6 +214,31 @@ def main():
     out=benchmark(snapshot,args.seconds,"full-school")
     if args.output:
         args.output.write_text(json.dumps(out))
+    if args.regenerate:
+        # Choose a teacher who actually taught an allocated maths lesson and
+        # ensure this test requires reassignment. Preserve unrelated locks.
+        changed = deepcopy(snapshot)
+        staff = {t["id"]:t for t in changed["teachers"]}
+        maths = {s["id"] for s in snapshot["subjects"] if s["name"]=="Maths"}
+        previous = next(a for a in out["assignments"] if a["kind"]=="class" and a["subject"] in maths)
+        absent, absent_day = previous["teacher"],previous["date"]
+        assert any(t["id"]!=absent and previous["subject"] in t["subjects"] for t in staff.values())
+        staff[absent].setdefault("unavailable_dates",[]).append(absent_day)
+        changed["locked"]=[{k:a[k] for k in ("activity","teacher","date","start")} for a in out["assignments"]
+                           if a["kind"]=="class" and a["teacher"]!=absent][:12]
+        changed["locked_weekly_off"]=[o for o in out["weekly_off"] if o["teacher"]!=absent][:1]
+        amended=benchmark(changed,args.seconds,"absence-and-locks")
+        assert not any(a["teacher"]==absent and a["date"]==absent_day for a in amended["assignments"])
+        print("PASS: reassignment after absence; 12 assignment locks and 1 credit retained",flush=True)
+        # Deliberately remove the entire evening supervision pool. No draft
+        # should be returned even if every academic lesson could be allocated.
+        impossible=deepcopy(snapshot)
+        for t in impossible["teachers"]:
+            t["roles"]=[k for k in t["roles"] if k!="evening"]
+        failure=solve(impossible,1)
+        assert failure["status"]=="INFEASIBLE" and not failure["assignments"] and not failure["weekly_off"]
+        assert any("evening" in text for text in failure["diagnostics"])
+        print("PASS: impossible staffing rejected with actionable diagnostics",flush=True)
     print("PASS: independent full-school schedule audit",flush=True)
 
 if __name__=="__main__":
