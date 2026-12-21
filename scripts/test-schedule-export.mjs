@@ -17,6 +17,8 @@ for(const sheet of wb.worksheets){
  assert(sheet.pageSetup.printArea);
  assert.equal(sheet.pageSetup.fitToWidth,1);
 }
+assert.equal(wb.getWorksheet("Class TT").pageSetup.paperSize,8);
+assert.equal(wb.getWorksheet("MOD Duty").pageSetup.paperSize,9);
 assert(includes("Class TT","Computer (T2)")&&includes("Class TT","Chemistry (T3)"));
 assert(includes("Class TT","Break\n11:30–11:40"));
 assert(includes("Teacher TT","VI-A, VI-B"));

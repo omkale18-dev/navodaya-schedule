@@ -14,7 +14,7 @@ const palette={ink:"FF233B50",header:"FFE4EDF3",line:"FFBCCCD6",stripe:"FFF5F8FA
 const font = {name:"Calibri",size:10,color:{argb:palette.ink}};
 const date = (d:string)=>new Date(d+"T00:00:00Z");
 const sortAssignments=(as:Assignment[])=>[...as].sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start||a.teacher.localeCompare(b.teacher));
-const widthsFor=(labels:string[])=>labels.map((_,i)=>i===0?25:17);
+const widthsFor=(labels:string[]):number[]=>labels.map((_,i)=>i===0?25:17);
 function rowStyle(row:ExcelJS.Row,values:Value[],widths:number[],header=false) {
   let maxLines=1;
   values.forEach((value,i)=>{
@@ -38,7 +38,7 @@ function mergedText(ws:ExcelJS.Worksheet,row:number,cols:number,text:string,size
 }
 function baseSheet(wb:ExcelJS.Workbook,name:string,title:string,ctx:ExportContext,widths:number[],wide=false) {
   const ws=wb.addWorksheet(name,{
-    pageSetup:{paperSize:wide?8:9,orientation:wide||widths.length>6?"landscape":"portrait",fitToPage:true,fitToWidth:1,fitToHeight:0,
+    pageSetup:{paperSize:(wide?8:9) as NonNullable<ExcelJS.Worksheet["pageSetup"]["paperSize"]>,orientation:wide||widths.length>6?"landscape":"portrait",fitToPage:true,fitToWidth:1,fitToHeight:0,
       margins:{left:0.25,right:0.25,top:0.35,bottom:0.35,header:0.15,footer:0.15}},
     views:[{showGridLines:false,state:"frozen",ySplit:4,xSplit:0}],
   });

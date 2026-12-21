@@ -21,7 +21,7 @@ export const groupName = (r:SolveResult,id:string) => r.group_labels?.[id]??id;
 const unique = <T,>(a:T[])=>[...new Set(a)];
 export const reportDates = (r:SolveResult) => unique([...(r.report_metadata?.calendar.map(d=>d.id)??[]),...r.assignments.map(a=>a.date),...r.weekly_off.flatMap(o=>[o.date,o.duty_date])]).sort();
 export const teachingDates = (r:SolveResult) => unique(r.report_metadata?.calendar.filter(d=>d.teaching).map(d=>d.id)??r.assignments.filter(a=>a.kind==="class").map(a=>a.date)).sort();
-export const teacherIds = (r:SolveResult) => unique([...Object.keys(r.teacher_labels??{}),...(r.report_metadata?.teachers.map(t=>t.id)??[]),...r.assignments.map(a=>a.teacher),...r.weekly_off.map(o=>o.teacher)]).sort((a,b)=>teacherName(r,a).localeCompare(teacherName(r,b),undefined,{numeric:true}));
+export const teacherIds = (r:SolveResult) => unique([...Object.keys(r.teacher_labels??{}),...Object.keys(r.workload??{}),...(r.report_metadata?.teachers.map(t=>t.id)??[]),...r.assignments.map(a=>a.teacher),...r.weekly_off.map(o=>o.teacher)]).sort((a,b)=>teacherName(r,a).localeCompare(teacherName(r,b),undefined,{numeric:true}));
 export function reportClasses(r:SolveResult) {
   const meta=r.report_metadata;
   if(meta) return [...meta.classes].sort((a,b)=>a.display_order-b.display_order||a.name.localeCompare(b.name)).map(c=>({id:c.id,name:c.name,groups:meta.groups.filter(g=>g.class_id===c.id).map(g=>g.id)})).filter(c=>c.groups.length);
