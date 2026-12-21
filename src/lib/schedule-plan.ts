@@ -1,7 +1,7 @@
 // Shared, dependency-free planning contract. The live master data is authoritative;
 // the template is a proposal which an administrator must review before solving.
 export type Master = {
-  teachers: { id: string; code: string; full_name: string; subject: string; is_active: boolean;
+  teachers: { id: string; code: string; full_name: string; subject: string; is_active: boolean; designation?: string;
     max_main_periods: number; max_remedial: number; max_evening: number }[];
   classes: { id: string; name: string; group_type: string; display_order: number }[];
   subjects: { id: string; name: string; is_parallel?: boolean }[];
@@ -33,6 +33,14 @@ export type Plan = {
 };
 export type Assignment = Lock & { kind: Kind; end: number; period_count: number; groups: string[];
   subject: string | null; mode?: "teach" | "supervise" };
+// Public historical display fields only: no private leave, locks or eligibility.
+export type ReportMetadata = {
+  calendar: { id: string; teaching?: boolean; holiday_duty?: boolean }[];
+  groups: {id:string; class_id:string; band:string}[];
+  classes: {id:string; name:string; display_order:number}[];
+  teachers: {id:string; code:string; full_name:string; designation?:string}[];
+  periods: Record<string,number[][]>;
+};
 export type SolveResult = {
   status: "OPTIMAL" | "FEASIBLE" | string;
   message?: string;
@@ -43,6 +51,7 @@ export type SolveResult = {
   teacher_labels?: Record<string, string>;
   subject_labels?: Record<string, string>;
   activity_labels?: Record<string, string>;
+  report_metadata?: ReportMetadata;
 };
 export type PublishedSchedule = {
   id: string; horizon_start: string; horizon_end: string; published_at: string; result: SolveResult;

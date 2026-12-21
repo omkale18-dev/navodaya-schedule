@@ -40,7 +40,9 @@ jobs:
           cache: npm
       - run: node --experimental-strip-types scripts/test-schedule-plan.mjs
       - run: node --experimental-strip-types scripts/test-schedule-editor.mjs
+      - run: node --experimental-strip-types scripts/test-schedule-views.mjs
       - run: npm ci --no-audit --no-fund
+      - run: node --experimental-strip-types scripts/test-schedule-export.mjs
       - run: npx tsc --noEmit
       - run: npm run build
   database:

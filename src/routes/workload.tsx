@@ -38,7 +38,7 @@ function WorkloadPage() {
     const v = published.data;
     return <div className="p-8 max-w-7xl mx-auto space-y-4"><div className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-3xl font-semibold">Workload & reports</h1><p className="text-muted-foreground">{v.horizon_start} – {v.horizon_end} · Published schedule</p></div>
-      <ScheduleDownload result={v.result} start={v.horizon_start} end={v.horizon_end}/></div><ScheduleWorkload result={v.result}/></div>;
+      <ScheduleDownload result={v.result} start={v.horizon_start} end={v.horizon_end} status="published" yearLabel={active?.year_label}/></div><ScheduleWorkload result={v.result}/></div>;
   }
   if (active && legacy.isPending) return <div className="p-8">Loading legacy workload…</div>;
   if (legacy.isError) return <div className="p-8 text-destructive">Workload could not be loaded.</div>;

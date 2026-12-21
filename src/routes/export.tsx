@@ -49,8 +49,8 @@ function ExportPage() {
     const v = published.data;
     return <div className="p-8 max-w-3xl mx-auto space-y-4"><h1 className="text-3xl font-semibold">Reports & export</h1>
       <Card className="p-6 space-y-3"><h2 className="font-semibold">Published dated schedule</h2>
-        <p className="text-sm text-muted-foreground">{v.horizon_start} – {v.horizon_end}. Includes class, teacher, day-wise, remedial, evening, MOD, holiday duty, weekly off and workload sheets.</p>
-        <ScheduleDownload result={v.result} start={v.horizon_start} end={v.horizon_end}/>
+        <p className="text-sm text-muted-foreground">{v.horizon_start} – {v.horizon_end}. Print-ready class, teacher and day-wise grids, remedial and evening study, MOD, holiday duty, weekly offs, combined duties, workload and assignment details. Reports use only dates in this published version.</p>
+        <ScheduleDownload result={v.result} start={v.horizon_start} end={v.horizon_end} status="published" yearLabel={activeYear?.year_label}/>
       </Card></div>;
   }
   return (

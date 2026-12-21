@@ -3,7 +3,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { Json } from "@/integrations/supabase/types";
 import { makePlan, validatePlan, type MasterSnapshot, type Plan, type SolveResult } from "./schedule-plan";
 
-import { reuseWeek } from "./plan-editor";
+import { DEFAULT_BELLS, reuseWeek } from "./plan-editor";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function uuid(x: unknown) {
@@ -75,6 +75,13 @@ export const generateScheduleDraft = createServerFn({ method: "POST" })
     result.teacher_labels = Object.fromEntries(master.data.teachers.map(t => [t.id, t.code + " — " + t.full_name]));
     result.activity_labels = Object.fromEntries(plan.activities.filter(a => a.label).map(a => [a.id, a.label!]));
     result.subject_labels = Object.fromEntries(master.data.subjects.map(s => [s.id, s.name]));
+    result.report_metadata = {
+      calendar: plan.calendar.map(({id,teaching,holiday_duty})=>({id,teaching,holiday_duty})),
+      groups: plan.groups.map(({id,class_id,band})=>({id,class_id,band})),
+      classes: master.data.classes.map(({id,name,display_order})=>({id,name,display_order})),
+      teachers: master.data.teachers.map(({id,code,full_name,designation})=>({id,code,full_name,designation})),
+      periods: plan.periods ?? DEFAULT_BELLS,
+    };
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: id, error } = await supabaseAdmin.rpc("save_schedule_draft", {
       p_year: data.year, p_actor: context.userId, p_revision: master.revision, p_previous: master.published_id,

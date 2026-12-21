@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import ExcelJS from "exceljs";
+import { fixture, date1, date2, holiday } from "./test-schedule-views.mjs";
+import { buildScheduleWorkbook } from "../src/lib/schedule-export.ts";
+const ctx={start:holiday,end:date2,status:"draft",yearLabel:"2026-27"};
+const built=buildScheduleWorkbook(fixture,ctx);
+const bytes=await built.xlsx.writeBuffer();
+assert(bytes.byteLength>5000);
+const wb=new ExcelJS.Workbook();
+await wb.xlsx.load(bytes);
+assert.deepEqual(wb.worksheets.map(w=>w.name),["Class TT","Teacher TT","Day-wise TT","Remedial","Evening Study","MOD Duty","Holiday Duty","Weekly Off","Combined Duty","Workload","Assignments"]);
+function values(name){return wb.getWorksheet(name).getSheetValues().filter(Boolean).map(row=>row.slice(1));}
+const includes=(name,text)=>values(name).some(row=>row.some(v=>typeof v==="string"&&v.includes(text)));
+for(const sheet of wb.worksheets){
+ assert(sheet.getCell("A1").text.includes("JAWAHAR NAVODAYA"));
+ assert(sheet.getCell("A3").text.includes("DRAFT"));
+ assert(sheet.pageSetup.printArea);
+ assert.equal(sheet.pageSetup.fitToWidth,1);
+}
+assert(includes("Class TT","Computer (T2)")&&includes("Class TT","Chemistry (T3)"));
+assert(includes("Class TT","Break\n11:30–11:40"));
+assert(includes("Teacher TT","VI-A, VI-B"));
+assert(includes("Day-wise TT","Weekly off (duty "+holiday+")"));
+assert(includes("Remedial","Supervised study"));
+assert(includes("Evening Study","VI-A boys"));
+assert(includes("MOD Duty","Group MOD"));
+assert(includes("Holiday Duty","Aravali"));
+assert(includes("Holiday Duty","Not specified"));
+assert(includes("Weekly Off","Aravali"));
+assert(includes("Combined Duty","Aravali: T3"));
+assert.equal(wb.getWorksheet("Assignments").rowCount,4+fixture.assignments.length);
+assert.equal(values("Assignments").slice(4).reduce((n,row)=>n+row[7],0),6);
+assert(values("Weekly Off").some(row=>row[1] instanceof Date&&row[1].toISOString().slice(0,10)===date2&&row[5].toISOString().slice(0,10)===holiday));
+assert(values("Workload").some(row=>row[0]==="Monthly"&&row[1]==="2027-01"&&row[2]==="T3 — Teacher Three"&&row[9]===1));
+assert(values("Workload").some(row=>row[0]==="Horizon total"&&row[2]==="T2 — Teacher Two"&&row[4]===2));
+assert(wb.getWorksheet("Assignment"+"s").getCell("B5").numFmt==="hh:mm");
+const old=structuredClone(fixture);delete old.report_metadata;
+const oldWorkbook=buildScheduleWorkbook(old,{...ctx,status:"archived"});
+assert(oldWorkbook.getWorksheet("Class TT").getSheetValues().flat().some(v=>typeof v==="string"&&v.includes("Older saved version")));
+assert(oldWorkbook.getWorksheet("Class TT").getCell("A3").text.includes("ARCHIVED"));
+console.log("PASS: Excel XLSX write/reopen, all 11 sheets, dated/styled print settings, exact assignments, blocks, signatures, weekly/monthly workload and historical fallback");

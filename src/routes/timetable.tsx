@@ -55,7 +55,7 @@ function TimetablePage() {
     return <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-4">
       <div className="flex flex-wrap justify-between gap-3 items-center"><div><h1 className="text-3xl font-semibold tracking-tight">Published timetable</h1>
         <p className="text-muted-foreground">{v.horizon_start} – {v.horizon_end} · {activeYear?.year_label}</p></div>
-        <ScheduleDownload result={v.result} start={v.horizon_start} end={v.horizon_end}/></div>
+        <ScheduleDownload result={v.result} start={v.horizon_start} end={v.horizon_end} status="published" yearLabel={activeYear?.year_label}/></div>
       <ScheduleReport result={v.result}/>
     </div>;
   }

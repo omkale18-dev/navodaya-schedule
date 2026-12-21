@@ -5,12 +5,18 @@ import { clock, kindLabels, type Assignment, type Kind, type SolveResult } from 
 import { Download } from "lucide-react";
 import { downloadBlob } from "@/lib/exporter";
 import { toast } from "sonner";
+import { ScheduleGrids } from "./ScheduleGrids";
+import { workloadBuckets, workloadKinds, workloadRows, teacherName, designation, type WorkloadScope } from "@/lib/schedule-views";
 
 type Filter = "all" | Kind | "weekly_off";
 const kinds: Filter[] = ["all", "class", "remedial", "evening", "mod", "holiday_duty", "weekly_off"];
 const label = (kind: Filter) => kind === "all" ? "All activities" : kind === "weekly_off" ? "Weekly off" : kindLabels[kind];
 
-export function ScheduleReport({ result, onLock, onLockOff }: { result: SolveResult; onLock?: (a: Assignment) => void; onLockOff?: (a: SolveResult["weekly_off"][number]) => void }) {
+type ReportProps={ result: SolveResult; onLock?: (a: Assignment) => void; onLockOff?: (a: SolveResult["weekly_off"][number]) => void };
+export function ScheduleReport(props:ReportProps) {
+  return <ScheduleGrids result={props.result} editable={!!props.onLock||!!props.onLockOff} details={<AssignmentDetails {...props}/>}/>;
+}
+function AssignmentDetails({ result, onLock, onLockOff }: ReportProps) {
   const [kind, setKind] = useState<Filter>("all");
   const [teacher, setTeacher] = useState("");
   const [date, setDate] = useState("");
@@ -22,7 +28,7 @@ export function ScheduleReport({ result, onLock, onLockOff }: { result: SolveRes
   const filtered = useMemo(() => result.assignments.filter(a =>
     (kind === "all" || a.kind === kind) && (!teacher || a.teacher === teacher) &&
     (!date || a.date === date) && (!group || a.groups.includes(group))), [result, kind, teacher, date, group]);
-  const off = result.weekly_off.filter(a => (!teacher || a.teacher === teacher) && (!date || a.date === date));
+  const off = result.weekly_off.filter(a => !group && (!teacher || a.teacher === teacher) && (!date || a.date === date));
   const [limit, setLimit] = useState(100);
   const selectClass = "h-9 rounded-md border border-input bg-background px-2 text-sm max-w-full";
 
@@ -76,49 +82,39 @@ export function ScheduleReport({ result, onLock, onLockOff }: { result: SolveRes
 }
 
 export function ScheduleWorkload({ result }: { result: SolveResult }) {
-  const labels = result.teacher_labels ?? {};
-  const ids = [...new Set([...Object.keys(labels), ...Object.keys(result.workload ?? {})])].sort((a,b) => (labels[a] ?? a).localeCompare(labels[b] ?? b));
-  return <Card className="overflow-x-auto">
-    <table className="w-full text-left text-sm"><thead className="bg-muted"><tr>{["Teacher","Class periods","Remedial","Evening","MOD","Holiday duty","Weekly off"].map(h => <th key={h} className="p-3">{h}</th>)}</tr></thead>
-      <tbody>{ids.map(id => { const w = result.workload?.[id] ?? {};
-        return <tr key={id} className="border-t"><td className="p-3">{labels[id] ?? id}</td>
-          {(["class","remedial","evening","mod","holiday_duty","weekly_off"] as const).map(k => <td key={k} className="p-3 tabular-nums">{w[k] ?? 0}</td>)}</tr>;
-      })}</tbody></table>
-  </Card>;
+  const [scope,setScope]=useState<WorkloadScope>("horizon");
+  const [bucket,setBucket]=useState("horizon");
+  const [search,setSearch]=useState("");
+  const buckets=useMemo(()=>workloadBuckets(result,scope),[result,scope]);
+  const selected=buckets.some(b=>b.id===bucket)?bucket:buckets[0]?.id??"";
+  const allRows=useMemo(()=>workloadRows(result,scope,selected),[result,scope,selected]);
+  const rows=allRows.filter(row=>teacherName(result,row.id).toLowerCase().includes(search.toLowerCase()));
+  const labels=["Class periods","Remedial sessions","Evening sessions","MOD duties","Holiday duties","Weekly offs"];
+  return <div className="space-y-3"><Card className="p-4 space-y-3">
+      <div className="flex items-center flex-wrap gap-2">{(["horizon","week","month"] as const).map(k=><Button size="sm" key={k} variant={scope===k?"default":"outline"} onClick={()=>{setScope(k);setBucket("");}}>{k==="horizon"?"Planning horizon":k==="week"?"Weekly":"Monthly"}</Button>)}
+      {scope!=="horizon"&&<select aria-label="Workload reporting period" className="h-9 rounded border bg-background px-2 text-sm" value={selected} onChange={e=>setBucket(e.target.value)}>{buckets.map(b=><option value={b.id} key={b.id}>{b.label}</option>)}</select>}
+      <input className="h-9 rounded border bg-background px-2 text-sm ml-auto" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search teacher" aria-label="Search teacher workload"/></div>
+      <p className="text-xs text-muted-foreground">Counts cover only the dates in this saved version. Class periods count combined lessons once per teacher; other activities count sessions or duties, not equivalent teaching periods.</p>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">{workloadKinds.map((k,i)=><div key={k} className="border rounded-md p-3"><div className="text-lg tabular-nums font-semibold">{allRows.reduce((n,row)=>n+row.counts[k],0)}</div><div className="text-xs text-muted-foreground">{labels[i]}</div></div>)}</div>
+    </Card>
+    <Card className="overflow-x-auto p-0"><table className="w-full text-left text-sm"><thead className="bg-muted"><tr>{["Teacher",...labels].map(h=><th key={h} className="p-3">{h}</th>)}</tr></thead>
+      <tbody>{rows.map(row=><tr key={row.id} className="border-t"><td className="p-3"><div className="font-medium">{teacherName(result,row.id)}</div>{designation(result,row.id)&&<div className="text-xs text-muted-foreground">{designation(result,row.id)}</div>}</td>
+        {workloadKinds.map(k=><td key={k} className="p-3 tabular-nums">{row.counts[k]}</td>)}</tr>)}
+        {!rows.length&&<tr><td colSpan={7} className="p-3 text-center text-muted-foreground">No matching teachers.</td></tr>}</tbody>
+    </table></Card></div>;
 }
-
-export function ScheduleDownload({ result, start, end }: { result: SolveResult; start: string; end: string }) {
+export function ScheduleDownload({ result, start, end, status, yearLabel }: { result: SolveResult; start: string; end: string; status: string; yearLabel?: string }) {
   const [busy,setBusy] = useState(false);
   async function download() {
     setBusy(true);
     try {
-      const ExcelJS = (await import("exceljs")).default;
-      const workbook = new ExcelJS.Workbook();
-      const teacher = (id: string) => result.teacher_labels?.[id] ?? id;
-      const subject = (id: string | null) => id ? result.subject_labels?.[id] ?? id : "";
-      const rows = (a: Assignment) => [a.date, a.kind === "mod" ? "Daily duty" : clock(a.start), a.kind === "mod" ? "" : clock(a.end),
-        result.activity_labels?.[a.activity] ?? (a.kind === "holiday_duty" ? a.activity.replace("holiday:", "") : kindLabels[a.kind]), a.groups.map(g => result.group_labels?.[g] ?? g).join(", "), subject(a.subject), teacher(a.teacher)];
-      function sheet(name: string, headers: string[], data: (string | number)[][]) {
-        const ws = workbook.addWorksheet(name);
-        ws.addRow(headers);
-        ws.addRows(data);
-        ws.views = [{ state:"frozen", ySplit:1 }];
-        ws.getRow(1).font = { bold: true };
-        headers.forEach((_,i) => { ws.getColumn(i+1).width = i === 4 || i === 6 ? 36 : 20; });
-      }
-      const headers = ["Date","Start","End","Activity","Student groups","Subject","Teacher"];
-      for (const k of ["class","remedial","evening","mod","holiday_duty"] as const) {
-        sheet(kindLabels[k], headers, result.assignments.filter(a => a.kind===k).map(rows));
-      }
-      sheet("Teacher timetable", headers, [...result.assignments].sort((a,b) => teacher(a.teacher).localeCompare(teacher(b.teacher)) || a.date.localeCompare(b.date) || a.start-b.start).map(rows));
-      sheet("Day-wise", headers, result.assignments.map(rows));
-      sheet("Weekly off", ["Teacher","Holiday duty date","Weekly off"], result.weekly_off.map(a => [teacher(a.teacher),a.duty_date,a.date]));
-      sheet("Workload",["Teacher","Class periods","Remedial","Evening","MOD","Holiday duty","Weekly off"],
-        [...new Set([...Object.keys(result.teacher_labels ?? {}),...Object.keys(result.workload ?? {})])].map(id => [teacher(id),...(["class","remedial","evening","mod","holiday_duty","weekly_off"] as const).map(k => result.workload?.[id]?.[k] ?? 0)]));
-      const bytes = await workbook.xlsx.writeBuffer();
-      downloadBlob(new Blob([new Uint8Array(bytes)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `JNV-Schedule-${start}-${end}.xlsx`);
-    } catch (e) { toast.error(e instanceof Error ? e.message : "Export failed"); }
-    finally { setBusy(false); }
+      const {buildScheduleWorkbook}=await import("@/lib/schedule-export");
+      const workbook=buildScheduleWorkbook(result,{start,end,status,yearLabel});
+      const bytes=await workbook.xlsx.writeBuffer();
+      downloadBlob(new Blob([new Uint8Array(bytes)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),`JNV-${status}-${start}-${end}.xlsx`);
+      toast.success("Workbook downloaded");
+    }catch(e){toast.error(e instanceof Error?e.message:"Export failed");}
+    finally{setBusy(false);}
   }
-  return <Button disabled={busy} onClick={download}><Download className="h-4 w-4 mr-1"/>{busy ? "Preparing workbook…" : "Download Excel"}</Button>;
+  return <Button disabled={busy} onClick={download}><Download className="h-4 w-4 mr-1"/>{busy?"Preparing workbook…":"Download Excel"}</Button>;
 }

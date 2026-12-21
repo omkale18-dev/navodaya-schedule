@@ -1,0 +1,141 @@
+// Dated school report export. Uses the app's existing ExcelJS dependency.
+// The workbook is a printed/read-only schedule projection, never an input to the solver.
+import ExcelJS from "exceljs";
+import type { SolveResult, Assignment } from "./schedule-plan.ts";
+import { clock } from "./schedule-plan.ts";
+import { assignmentLabel, buildGrid, combinedDuties, dayName, designation, groupDescription,
+  groupName, reportClasses, reportDates, subjectName, teacherCode, teacherIds, teacherName,
+  timeLabel, workloadBuckets, workloadKinds, workloadRows, type ReportGrid, type WorkloadScope } from "./schedule-views.ts";
+
+export type ExportContext = {start:string;end:string;status:string;yearLabel?:string};
+type Value = string|number|Date|null;
+const school = "PM SHRI SCHOOL JAWAHAR NAVODAYA VIDYALAYA, SATARA";
+const palette={ink:"FF233B50",header:"FFE4EDF3",line:"FFBCCCD6",stripe:"FFF5F8FA",break:"FFF1F2F4"};
+const font = {name:"Calibri",size:10,color:{argb:palette.ink}};
+const date = (d:string)=>new Date(d+"T00:00:00Z");
+const sortAssignments=(as:Assignment[])=>[...as].sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start||a.teacher.localeCompare(b.teacher));
+const widthsFor=(labels:string[])=>labels.map((_,i)=>i===0?25:17);
+function rowStyle(row:ExcelJS.Row,values:Value[],widths:number[],header=false) {
+  let maxLines=1;
+  values.forEach((value,i)=>{
+    const c=row.getCell(i+1);
+    c.font={...font,bold:header};c.alignment={vertical:"middle",horizontal:header?"center":typeof value==="number"?"right":"left",wrapText:true};
+    c.border={bottom:{style:"hair",color:{argb:palette.line}}};
+    if(header)c.fill={type:"pattern",pattern:"solid",fgColor:{argb:palette.header}};
+    else if(row.number%2===0)c.fill={type:"pattern",pattern:"solid",fgColor:{argb:palette.stripe}};
+    if(value instanceof Date)c.numFmt="dd-mmm-yyyy";
+    if(typeof value==="string"){
+      const width=Math.max(6,Math.floor((widths[i]??17)*0.9));
+      maxLines=Math.max(maxLines,value.split("\n").reduce((n,line)=>n+Math.max(1,Math.ceil(line.length/width)),0));
+    }
+  });
+  row.height=Math.min(409,Math.max(header?24:16,maxLines*13+6));
+}
+function mergedText(ws:ExcelJS.Worksheet,row:number,cols:number,text:string,size=11,bold=false) {
+  if(cols>1)ws.mergeCells(row,1,row,cols);
+  const cell=ws.getCell(row,1);cell.value=text;cell.font={...font,size,bold};cell.alignment={horizontal:"left",vertical:"middle",wrapText:true};
+  ws.getRow(row).height=Math.max(20,size+9);
+}
+function baseSheet(wb:ExcelJS.Workbook,name:string,title:string,ctx:ExportContext,widths:number[],wide=false) {
+  const ws=wb.addWorksheet(name,{
+    pageSetup:{paperSize:wide?8:9,orientation:wide||widths.length>6?"landscape":"portrait",fitToPage:true,fitToWidth:1,fitToHeight:0,
+      margins:{left:0.25,right:0.25,top:0.35,bottom:0.35,header:0.15,footer:0.15}},
+    views:[{showGridLines:false,state:"frozen",ySplit:4,xSplit:0}],
+  });
+  widths.forEach((w,i)=>{ws.getColumn(i+1).width=w;});
+  mergedText(ws,1,widths.length,school,14,true);
+  mergedText(ws,2,widths.length,title,12,true);
+  mergedText(ws,3,widths.length,ctx.status.toUpperCase()+"  |  "+ctx.start+" to "+ctx.end+(ctx.yearLabel?"  |  Academic year "+ctx.yearLabel:""),10);
+  ws.headerFooter.oddFooter="&L"+ctx.status.toUpperCase()+"&RPage &P of &N";
+  ws.pageSetup.printTitlesRow="1:4";
+  return ws;
+}
+function addRow(ws:ExcelJS.Worksheet,values:Value[],widths:number[],header=false) {
+  const row=ws.addRow(values);rowStyle(row,values,widths,header);return row;
+}
+function finish(ws:ExcelJS.Worksheet,n:number) {
+  ws.pageSetup.printArea="A1:"+ws.getColumn(n).letter+ws.rowCount;
+}
+function tableSheet(wb:ExcelJS.Workbook, name:string,title:string,ctx:ExportContext,headers:string[],rows:Value[][],widths:number[],options:{signature?:boolean;timeColumns?:number[]}={}) {
+  const ws=baseSheet(wb,name,title,ctx,widths);
+  addRow(ws,headers,widths,true);
+  for(const values of rows){
+    const row=addRow(ws,values,widths);
+    for(const index of options.timeColumns??[])if(typeof values[index-1]==="number")row.getCell(index).numFmt="hh:mm";
+  }
+  if(!rows.length){mergedText(ws,5,headers.length,"No assignments in this planning horizon.",10);}
+  else ws.autoFilter={from:{row:4,column:1},to:{row:4+rows.length,column:headers.length}};
+  if(options.signature){ws.addRow([]);const row=ws.addRow(["Prepared by","","","","Approved by"]);row.height=28;row.font={...font,bold:true};}
+  finish(ws,headers.length);return ws;
+}
+function gridSheet(wb:ExcelJS.Workbook,name:string,title:string,ctx:ExportContext,grids:ReportGrid[],sharedColumns:boolean) {
+  const widest=grids.reduce((best,g)=>g.columns.length>best.columns.length?g:best,grids[0]??{columns:[],rows:[],title:"",rowLabel:"Date"});
+  const widths=widthsFor([widest.rowLabel,...widest.columns.map(c=>c.label)]);
+  widths[0]=name==="Day-wise TT"?32:22;
+  widest.columns.forEach((c,i)=>{if(c.key==="remedial"||c.key==="evening"||c.key==="duties")widths[i+1]=22;else if(c.gap)widths[i+1]=13;});
+  const ws=baseSheet(wb,name,title,ctx,widths,true);
+  ws.views=[{showGridLines:false,state:"frozen",ySplit:sharedColumns?4:3,xSplit:1}];
+  ws.pageSetup.printTitlesRow=sharedColumns?"1:4":"1:3";
+  if(sharedColumns)addRow(ws,[widest.rowLabel,...widest.columns.map(c=>c.label)],widths,true);
+  for(const [idx,g] of grids.entries()){
+    if(idx>0){ws.getRow(ws.rowCount).addPageBreak();ws.addRow([]);}
+    const titleRow=ws.rowCount+1;mergedText(ws,titleRow,widths.length,g.title,12,true);
+    if(g.note)mergedText(ws,ws.rowCount+1,widths.length,g.note,10);
+    if(!sharedColumns)addRow(ws,[g.rowLabel,...g.columns.map(c=>c.label)],widths,true);
+    for(const data of g.rows){
+      const row=addRow(ws,[data.label+(data.detail?"\n"+data.detail:""),...data.cells],widths);
+      g.columns.forEach((c,i)=>{
+        if(c.gap){row.getCell(i+2).fill={type:"pattern",pattern:"solid",fgColor:{argb:palette.break}};}
+        else if(data.cells[i])row.getCell(i+2).alignment={vertical:"middle",horizontal:"center",wrapText:true};
+      });
+    }
+    if(name==="Class TT"){ws.addRow([]);const row=ws.addRow(["Class Teacher","","","Vice Principal","","","Principal"]);row.font={...font,bold:true};row.height=26;}
+  }
+  if(!grids.length)mergedText(ws,ws.rowCount+1,widths.length,"No timetable assignments in this horizon.",10);
+  finish(ws,widths.length);return ws;
+}
+export function buildScheduleWorkbook(r:SolveResult,ctx:ExportContext) {
+  const wb=new ExcelJS.Workbook();
+  wb.creator="JNV Satara Schedule Management";
+  const dates=reportDates(r), teachers=teacherIds(r), classes=reportClasses(r);
+  gridSheet(wb,"Class TT","CLASS-WISE TIME TABLE",ctx,classes.map(c=>buildGrid(r,"class",c.id)),false);
+  gridSheet(wb,"Teacher TT","TEACHER-WISE TIME TABLE",ctx,teachers.map(t=>buildGrid(r,"teacher",t)),true);
+  gridSheet(wb,"Day-wise TT","DAY-WISE STAFF TIME TABLE",ctx,dates.map(d=>buildGrid(r,"day",d)),true);
+  for(const [kind,name,title] of [["remedial","Remedial","REMEDIAL TEACHING / SUPERVISED STUDY"],["evening","Evening Study","EVENING STUDY SUPERVISION"]] as const){
+    const as=sortAssignments(r.assignments.filter(a=>a.kind===kind));
+    tableSheet(wb,name,title,ctx,["Date","Day","Time","Class / group",kind==="remedial"?"Subject / mode":"Activity","Teacher"],
+      as.map(a=>[date(a.date),dayName(a.date),timeLabel(a),groupDescription(r,a.groups),kind==="remedial"?subjectName(r,a):"Supervision",teacherName(r,a.teacher)]),
+      [16,10,18,38,26,33]);
+  }
+  const daily=combinedDuties(r);
+  const modRows:Value[][]=[];
+  for(const d of daily){
+    for(const a of d.mod)modRows.push([modRows.length+1,date(d.date),dayName(d.date),teacherName(r,a.teacher),designation(r,a.teacher),""]);
+    if(d.holiday.length)modRows.push([modRows.length+1,date(d.date),dayName(d.date),"Group MOD (see Holiday Duty)","",""]);
+  }
+  tableSheet(wb,"MOD Duty","MOD DUTY REGISTER",ctx,["Sr. no.","Date","Day","Name of MOD teacher","Designation","Sign"],modRows,[9,17,11,38,24,14],{signature:true});
+  const holiday=sortAssignments(r.assignments.filter(a=>a.kind==="holiday_duty"));
+  const offFor=(a:Assignment)=>r.weekly_off.find(o=>o.teacher===a.teacher&&o.duty_date===a.date);
+  tableSheet(wb,"Holiday Duty","HOLIDAY GROUP DUTY REGISTER",ctx,["Sr. no.","Duty date","Day","Teacher","Designation","House / role","Duty time","Class / group","Compensatory off","Sign"],
+    holiday.map((a,i)=>[i+1,date(a.date),dayName(a.date),teacherName(r,a.teacher),designation(r,a.teacher),assignmentLabel(r,a),timeLabel(a),a.groups.length?groupDescription(r,a.groups):"Not specified",offFor(a)?date(offFor(a)!.date):"Not allocated",""]),
+    [9,16,10,33,22,20,18,25,18,12],{signature:true});
+  const offs=[...r.weekly_off].sort((a,b)=>a.date.localeCompare(b.date)||teacherName(r,a.teacher).localeCompare(teacherName(r,b.teacher)));
+  tableSheet(wb,"Weekly Off","COMPENSATORY WEEKLY OFF REGISTER",ctx,["Sr. no.","Off date","Day","Teacher","Designation","Holiday duty date","House / role","Sign"],
+    offs.map((o,i)=>[i+1,date(o.date),dayName(o.date),teacherName(r,o.teacher),designation(r,o.teacher),date(o.duty_date),holiday.filter(a=>a.teacher===o.teacher&&a.date===o.duty_date).map(a=>assignmentLabel(r,a)).join(", "),""]),
+    [9,17,11,34,23,19,22,14],{signature:true});
+  tableSheet(wb,"Combined Duty","ALL SCHEDULED DUTIES",ctx,["Sr. no.","Date","Day","MOD","Holiday group duty","Evening study","Weekly off"],
+    daily.map((d,i)=>[i+1,date(d.date),dayName(d.date),d.mod.map(a=>teacherCode(r,a.teacher)).join(", ")|| (d.holiday.length?"Group MOD":""),d.holiday.map(a=>assignmentLabel(r,a)+": "+teacherCode(r,a.teacher)).join("\n"),
+      d.evening.map(a=>timeLabel(a)+" "+groupDescription(r,a.groups)+": "+teacherCode(r,a.teacher)).join("\n"),d.off.map(o=>teacherCode(r,o.teacher)).join(", ")]),
+    [9,16,11,20,33,53,25],{signature:true});
+  const workload:Value[][]=[];
+  for(const scope of ["horizon","week","month"] as WorkloadScope[])for(const bucket of workloadBuckets(r,scope))for(const row of workloadRows(r,scope,bucket.id)){
+    workload.push([scope==="horizon"?"Horizon total":scope==="week"?"Weekly":"Monthly",bucket.label,teacherName(r,row.id),designation(r,row.id),...workloadKinds.map(k=>row.counts[k])]);
+  }
+  tableSheet(wb,"Workload","WORKLOAD (ONLY DATES IN THIS VERSION)",ctx,["Scope","Period","Teacher","Designation","Class periods","Remedial sessions","Evening sessions","MOD duties","Holiday duties","Weekly offs"],workload,[17,23,33,22,16,16,16,14,14,14]);
+  // Exact audit rows remain available even when a block appears in multiple
+  // visual period cells. This is the source for checking assignment counts.
+  tableSheet(wb,"Assignments","ASSIGNMENT DETAILS",ctx,["Date","Start","End","Activity","Student groups","Subject / mode","Teacher","Academic periods"],
+    sortAssignments(r.assignments).map(a=>[date(a.date),a.kind==="mod"?null:a.start/1440,a.kind==="mod"?null:a.end/1440,assignmentLabel(r,a),a.groups.map(g=>groupName(r,g)).join(", "),subjectName(r,a),teacherName(r,a.teacher),a.period_count]),
+    [16,10,10,22,49,26,33,15],{timeColumns:[2,3]});
+  return wb;
+}
