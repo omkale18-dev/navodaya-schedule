@@ -30,6 +30,22 @@ jobs:
       - run: python -m pip install -r optimizer/requirements.txt
       - run: python -c "from ortools.sat.python import cp_model; assert cp_model.CpModel() is not None"
       - run: python -m unittest discover -s optimizer/tests -v
+  school-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: optimizer/requirements.txt
+      - run: python -m pip install -r optimizer/requirements.txt
+      - run: node --experimental-strip-types scripts/test-schedule-school.mjs /tmp/synthetic-school.json
+      - run: python -m optimizer.acceptance /tmp/synthetic-school.json --seconds 45
   app:
     runs-on: ubuntu-latest
     steps:
