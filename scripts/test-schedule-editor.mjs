@@ -10,6 +10,9 @@ const {plan}=makePlan(master,"2026-12-21");
 for(const [i,t] of plan.teachers.entries()){t.gender=i<6?"male":"female";t.roles=["remedial","evening","mod","holiday_duty"];t.subjects=subjects.map(s=>s.id);}
 assert.deepEqual(preflight(plan),[]);
 const original=structuredClone(plan);
+const shortBreak=structuredClone(plan);
+shortBreak.periods={senior:[[460,500],[505,545],[555,595],[595,635]],junior:[[460,500],[500,540],[550,590],[590,630]]};
+assert(preflight(shortBreak).some(i=>i.message.includes("breaks of at least 10 minutes")));
 splitEntireClass(plan,"c1",["Maths","Biology"]);
 assert.equal(plan.groups.filter(g=>g.class_id==="c1").length,4);
 assert(!plan.activities.some(a=>a.groups?.includes("c1:male")));

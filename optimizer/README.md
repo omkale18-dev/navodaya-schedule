@@ -18,7 +18,7 @@ A successful result is `OPTIMAL` or `FEASIBLE`; an infeasible / unknown / invali
 
 ## School rules
 
-- 6 regular academic periods max per teacher per day; 3 consecutive actual-clock periods max. Free time/recess resets the consecutive run. Default bell grid reflects the staggered second period and 11:30–11:40 recess in the reference workbook. Custom grids must include a gap of at least 10 minutes.
+- 6 regular academic periods max per teacher per day; 3 consecutive actual-clock periods max. Free time/recess resets the consecutive run. Default bell grid reflects the staggered second period and 11:30–11:40 recess in the reference workbook. Custom grids must include at least one recess, and every nonzero gap between academic periods must be at least 10 minutes.
 - 3 distinct demanding subjects max per class per day by default. Computer, SUPW, Art, Music, PR/PE and Healthcare are non-demanding; each subject can override classification. If the school means three demanding **periods** rather than subjects, set `demanding_mode: "periods"`. Policy can also scope to an atomic group rather than the whole class.
 - Exact teacher eligibility, active status, optional weekly workload limits, no overlapping intervals for teachers or groups. Shared class sessions and parallel electives use groups with disjoint learners, not duplicate teacher assignments.
 - Each regular class group has coverage for every academic slot in the input dates. There is no trim/pad or automatic library padding.
@@ -99,3 +99,25 @@ The dated workbook contains 11 sheets inspired by the school's reference files:
 The print layouts use A3 landscape for wide timetable grids and A4 for registers, wrapping, frozen headers and page setup; physical print readability still requires school acceptance. The workbook is a generated report, not a schedule import or an exact clone of historical Excel styling. Current roster designations, class membership and bell grid are captured as limited public display metadata in newly saved results; teacher leave, locks and eligibility are not exposed. Older results remain readable using their atomic groups and actual assignment intervals without guessing missing metadata. No migration or new dependency is required. The existing recurring workbook export remains available when no smart schedule is published.
 
 CI runs pure projection regression tests and an actual ExcelJS write/reopen test using synthetic dates crossing a month and week, staggered bells, a combined class, parallel lessons, a double practical and weekly off. These tests verify sheet content, counts and print configuration, not visual inspection in desktop Excel or live-school acceptance.
+
+## Full-school acceptance and optimization (fifth batch)
+
+The reproducible test uses the same TypeScript plan builder, editor and server validation contract as the app. Its roster and allocations are **synthetic**, with the school's 14 sections, six teaching days, eight academic periods, staggered junior/senior bells, 39 synthetic teachers, 30 atomic groups, a split elective and combined lesson, a two-period practical, dated leave, 94 remedial sessions, 48 evening sessions, six MOD duties, six holiday roles and six earned offs. No teacher identities from the historical school workbooks or current school database are copied.
+
+Run from the repository root with Node.js 22 and Python 3.11 or 3.12:
+
+```sh
+python -m pip install -r optimizer/requirements.txt
+node --experimental-strip-types scripts/test-schedule-school.mjs synthetic-school.json
+python -m optimizer.acceptance synthetic-school.json --seconds 45 --regenerate
+```
+
+CI's `school-acceptance` job runs the real OR-Tools backend (not SciPy). It checks every returned assignment independently: teacher/subject eligibility and dated availability, exact student-group academic coverage, clock overlaps, daily/consecutive limits, distinct demanding subjects per class, weekly capacity, required sessions and roles, earned weekly off and critical-subject conflicts. It then chooses an actual returned maths lesson, marks that teacher absent, preserves 12 unrelated assignment locks and one weekly-off lock, and exercises regeneration through the authenticated HTTP service with the application's 55-second response deadline. An impossible evening staff pool must return an empty, non-publishable INFEASIBLE response with a reason.
+
+Baseline CI on the synthetic school fixture: 31,396 integer variables, 49,659 constraint rows, 24,525 assignment candidates; feasible at the 45-second CP-SAT budget (46.6 seconds solve/model verification plus 0.4 seconds planning build). After deduplicating equivalent bounds, using native Boolean cardinality/implication constraints, removing unnecessary target-deviation variables and sharing each off entitlement by teacher/holiday date: 29,574 variables, 46,569 constraint rows, 232 instead of 702 off variables. All hard constraints and objective terms are preserved up to constants; no teacher/student constraint was relaxed.
+
+The first optimized CI benchmark returned FEASIBLE (not proven optimal), 1,440 student-group academic slots covered, 678 teacher academic periods, 830 assignments, every session and six offs. CP-SAT found a first feasible solution at 4.44 seconds and continued improving the objective (9,877 to 2,243) through its 45-second budget. End-to-end generation still used about 48 seconds, so a shorter final response is not claimed. Timings and objective values are measured examples, not a production latency guarantee. Feasibility-only early stopping would sacrifice quality; the existing solve budget is retained.
+
+The preflight and solver identify definite missing candidates and subject-capacity shortages before spending the full solve budget. UNKNOWN (time budget exhausted without a solution) is distinct from INFEASIBLE. Neither is publishable. Custom bell schedules reject any gap shorter than ten minutes.
+
+For actual school acceptance, configure the current roster and approved curriculum, role eligibility, practical groups, leave and duty allocations in a staging app. Export the reviewed JSON under Technical options and run `python -m optimizer.acceptance "/path/to/approved-plan.json" --seconds 45` locally (without `--regenerate`, which modifies only the synthetic fixture). Keep real snapshots and outputs private. Review the draft in the browser, print the reports, obtain approval from school staff, and only then publish in staging. The synthetic benchmark does not establish feasibility for the current roster. No deployment or production migration is performed by this branch.

@@ -85,7 +85,9 @@ def build(snapshot):
     for band, items in periods.items():
         require(items and len(items) == len(set(items)) and items == sorted(items)
                 and all(a[1] <= b[0] for a, b in zip(items, items[1:])), f"Overlapping or unordered periods: {band}")
-        # The bell schedule is explicit. The long recess is distinct from the staggered breakfast gap.
+        # Consecutive periods touch; any actual break must be at least ten minutes.
+        require(all(b[0] == a[1] or b[0]-a[1]>=10 for a,b in zip(items,items[1:])),
+                f"Break shorter than 10 minutes: {band}")
         require(any(b[0] - a[1] >= 10 for a, b in zip(items, items[1:])), f"Missing 10-minute recess: {band}")
     parsed_dates = {d: day(d) for d in calendar}
     week_of = {d: (value-timedelta(days=value.weekday())).isoformat() for d,value in parsed_dates.items()}

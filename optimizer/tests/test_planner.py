@@ -171,6 +171,29 @@ class SchedulerTests(unittest.TestCase):
         self.assertIn(out["status"], {"OPTIMAL", "FEASIBLE"})
         self.assertEqual(sum(a["kind"] == "remedial" for a in out["assignments"]), 1)
 
+    def test_short_recess_rejected(self):
+        s=fixture()
+        s["periods"]={"test":[[460,500],[505,545],[555,595],[595,635]]}
+        with self.assertRaisesRegex(ValueError,"Break shorter than 10 minutes"):
+            build(s)
+
+    def test_infeasible_diagnostics(self):
+        from optimizer.planner import solve
+        s=fixture()
+        for t in s["teachers"]:
+            t["roles"]=[r for r in t["roles"] if r!="evening"]
+        out=solve(s,1)
+        self.assertEqual(out["status"],"INFEASIBLE")
+        self.assertFalse(out["assignments"])
+        self.assertTrue(any("evening" in d for d in out["diagnostics"]))
+
+    def test_unknown_is_not_infeasible(self):
+        m,c,o=build(fixture())
+        out=result(fixture(),None,m,c,o,"UNKNOWN")
+        self.assertEqual(out["status"],"UNKNOWN")
+        self.assertFalse(out["assignments"])
+        self.assertIn("does not prove infeasibility",out["message"])
+
     def test_validation_of_bad_result(self):
         m, candidates, offs = build(fixture())
         with self.assertRaises(ValueError):

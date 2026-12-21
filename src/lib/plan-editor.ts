@@ -228,8 +228,8 @@ export function preflight(p:Plan):PlanIssue[] {
   const dates=teachingDates(p),active=p.teachers.filter(t=>t.active);
   const validWindow=(w:number[])=>Array.isArray(w)&&w.length===2&&w.every(Number.isSafeInteger)&&w[0]>=0&&w[1]<=1440&&w[0]<w[1];
   for(const [band,windows] of Object.entries(p.periods??DEFAULT_BELLS)) {
-    if(!windows.length||windows.some((w,i)=>!validWindow(w)||(i>0&&w[0]<windows[i-1][1]))||!windows.some((w,i)=>i>0&&w[0]-windows[i-1][1]>=10))
-      push("activities","Check "+band+" bell timings: ordered non-overlapping periods and a recess of at least 10 minutes are required.");
+    if(!windows.length||windows.some((w,i)=>!validWindow(w)||(i>0&&w[0]<windows[i-1][1]))||windows.some((w,i)=>i>0&&w[0]>windows[i-1][1]&&w[0]-windows[i-1][1]<10)||!windows.some((w,i)=>i>0&&w[0]-windows[i-1][1]>=10))
+      push("activities","Check "+band+" bell timings: periods must be contiguous or separated by breaks of at least 10 minutes, with at least one recess.");
   }
   for(const t of active) {
     if((t.roles.includes("evening")||t.roles.includes("holiday_duty"))&&!t.gender) push("staff","Confirm gender for teacher "+t.id+".");

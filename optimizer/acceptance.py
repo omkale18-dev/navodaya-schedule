@@ -11,6 +11,9 @@ from datetime import date, timedelta
 import json
 from pathlib import Path
 import time
+from http.server import ThreadingHTTPServer
+from threading import Thread
+from urllib.request import Request, urlopen
 
 from .planner import DEFAULT_PERIODS, build, demanding, result, solve
 
@@ -30,6 +33,9 @@ def verify_output(snapshot, out):
     teaching = {d for d, info in calendar.items() if info.get("teaching")}
     periods = {k: [tuple(p) for p in v] for k, v in snapshot.get("periods", DEFAULT_PERIODS).items()}
     policy = snapshot.get("policy", {})
+    for slots in periods.values():
+        gaps=[b[0]-a[1] for a,b in zip(slots,slots[1:])]
+        assert all(gap==0 or gap>=10 for gap in gaps) and any(gap>=10 for gap in gaps)
     coverage = Counter()
     academic = defaultdict(list)
     teacher_busy = defaultdict(list)
@@ -201,6 +207,32 @@ def benchmark(snapshot, seconds, name):
     return out
 
 
+def benchmark_http(snapshot,seconds,name):
+    # The same production HTTP adapter and 55-second client deadline used
+    # by the app's private scheduler transport, with an ephemeral test secret.
+    from .service import handler_for
+    token="synthetic-benchmark-token-no-school-secrets"
+    service=ThreadingHTTPServer(("127.0.0.1",0),handler_for(token))
+    worker=Thread(target=service.serve_forever,daemon=True)
+    worker.start()
+    try:
+        req=Request(f"http://127.0.0.1:{service.server_port}/solve",
+                    data=json.dumps({"snapshot":snapshot,"seconds":seconds}).encode(),
+                    headers={"Content-Type":"application/json","Authorization":"Bearer "+token})
+        start=time.monotonic()
+        with urlopen(req,timeout=55) as response:
+            out=json.load(response)
+        elapsed=time.monotonic()-start
+        print("HTTP BENCHMARK",json.dumps({"case":name,"status":out["status"],"response_seconds":round(elapsed,3)}),flush=True)
+        assert elapsed<55,"Exceeded application response deadline"
+        print("AUDIT",json.dumps(verify_output(snapshot,out)),flush=True)
+        return out
+    finally:
+        service.shutdown()
+        service.server_close()
+        worker.join(timeout=2)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path)
@@ -227,7 +259,7 @@ def main():
         changed["locked"]=[{k:a[k] for k in ("activity","teacher","date","start")} for a in out["assignments"]
                            if a["kind"]=="class" and a["teacher"]!=absent][:12]
         changed["locked_weekly_off"]=[o for o in out["weekly_off"] if o["teacher"]!=absent][:1]
-        amended=benchmark(changed,args.seconds,"absence-and-locks")
+        amended=benchmark_http(changed,args.seconds,"absence-and-locks")
         assert not any(a["teacher"]==absent and a["date"]==absent_day for a in amended["assignments"])
         print("PASS: reassignment after absence; 12 assignment locks and 1 credit retained",flush=True)
         # Deliberately remove the entire evening supervision pool. No draft
