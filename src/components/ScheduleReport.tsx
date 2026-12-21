@@ -10,7 +10,7 @@ type Filter = "all" | Kind | "weekly_off";
 const kinds: Filter[] = ["all", "class", "remedial", "evening", "mod", "holiday_duty", "weekly_off"];
 const label = (kind: Filter) => kind === "all" ? "All activities" : kind === "weekly_off" ? "Weekly off" : kindLabels[kind];
 
-export function ScheduleReport({ result, onLock }: { result: SolveResult; onLock?: (a: Assignment) => void }) {
+export function ScheduleReport({ result, onLock, onLockOff }: { result: SolveResult; onLock?: (a: Assignment) => void; onLockOff?: (a: SolveResult["weekly_off"][number]) => void }) {
   const [kind, setKind] = useState<Filter>("all");
   const [teacher, setTeacher] = useState("");
   const [date, setDate] = useState("");
@@ -54,7 +54,7 @@ export function ScheduleReport({ result, onLock }: { result: SolveResult; onLock
           {filtered.slice(0, limit).map((a, i) => <tr key={a.activity+":"+a.date+":"+a.start+":"+a.teacher+":"+i} className="border-t">
             <td className="p-3 whitespace-nowrap">{a.date}</td>
             <td className="p-3 whitespace-nowrap">{a.kind === "mod" ? "Daily duty" : clock(a.start)+"–"+clock(a.end)}</td>
-            <td className="p-3">{a.kind === "holiday_duty" ? a.activity.replace("holiday:", "") : kindLabels[a.kind]}</td>
+            <td className="p-3">{result.activity_labels?.[a.activity] ?? (a.kind === "holiday_duty" ? a.activity.replace("holiday:", "") : kindLabels[a.kind])}</td>
             <td className="p-3">{a.groups.map(g => groups[g] ?? g).join(", ") || "—"}</td>
             <td className="p-3">{a.subject ? subjects[a.subject] ?? a.subject : a.mode === "supervise" && a.kind === "remedial" ? "Supervised study" : "—"}</td>
             <td className="p-3">{labels[a.teacher] ?? a.teacher}</td>
@@ -67,9 +67,9 @@ export function ScheduleReport({ result, onLock }: { result: SolveResult; onLock
     </Card>}
     {(kind === "weekly_off" || kind === "all") && <Card className="overflow-x-auto p-4">
       <h3 className="font-semibold mb-2">Compensatory weekly off</h3>
-      <table className="w-full text-sm text-left"><thead><tr>{["Teacher","Holiday duty date","Weekly off"].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
-        <tbody>{off.map((a,i) => <tr key={i} className="border-t"><td className="p-2">{labels[a.teacher] ?? a.teacher}</td><td className="p-2">{a.duty_date}</td><td className="p-2">{a.date}</td></tr>)}
-          {!off.length && <tr><td colSpan={3} className="p-3 text-muted-foreground">No matching weekly offs</td></tr>}</tbody>
+      <table className="w-full text-sm text-left"><thead><tr>{["Teacher","Holiday duty date","Weekly off",...(onLockOff?["Edit"]:[])].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
+        <tbody>{off.map((a,i) => <tr key={i} className="border-t"><td className="p-2">{labels[a.teacher] ?? a.teacher}</td><td className="p-2">{a.duty_date}</td><td className="p-2">{a.date}</td>{onLockOff&&<td className="p-2"><Button size="sm" variant="outline" onClick={()=>onLockOff(a)}>Lock off</Button></td>}</tr>)}
+          {!off.length && <tr><td colSpan={onLockOff?4:3} className="p-3 text-muted-foreground">No matching weekly offs</td></tr>}</tbody>
       </table>
     </Card>}
   </div>;
@@ -97,7 +97,7 @@ export function ScheduleDownload({ result, start, end }: { result: SolveResult; 
       const teacher = (id: string) => result.teacher_labels?.[id] ?? id;
       const subject = (id: string | null) => id ? result.subject_labels?.[id] ?? id : "";
       const rows = (a: Assignment) => [a.date, a.kind === "mod" ? "Daily duty" : clock(a.start), a.kind === "mod" ? "" : clock(a.end),
-        a.kind === "holiday_duty" ? a.activity.replace("holiday:", "") : kindLabels[a.kind], a.groups.map(g => result.group_labels?.[g] ?? g).join(", "), subject(a.subject), teacher(a.teacher)];
+        result.activity_labels?.[a.activity] ?? (a.kind === "holiday_duty" ? a.activity.replace("holiday:", "") : kindLabels[a.kind]), a.groups.map(g => result.group_labels?.[g] ?? g).join(", "), subject(a.subject), teacher(a.teacher)];
       function sheet(name: string, headers: string[], data: (string | number)[][]) {
         const ws = workbook.addWorksheet(name);
         ws.addRow(headers);

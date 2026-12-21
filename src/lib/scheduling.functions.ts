@@ -1,7 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { Json } from "@/integrations/supabase/types";
-import { makePlan, validatePlan, type MasterSnapshot } from "./schedule-plan";
+import { makePlan, validatePlan, type MasterSnapshot, type Plan, type SolveResult } from "./schedule-plan";
+
+import { reuseWeek } from "./plan-editor";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function uuid(x: unknown) {
@@ -34,10 +36,18 @@ export const prepareSchedulePlan = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) => {
     const d = object(data);
-    return { year: uuid(d.year), monday: inputText(d.monday, 10) };
+    return { year: uuid(d.year), monday: inputText(d.monday, 10), reusePublished: d.reusePublished === true };
   })
   .handler(async ({ data, context }) => {
     const master = await masterFor(context, data.year);
+    if (data.reusePublished) {
+      if (!master.published_id) throw new Error("Publish a schedule before reusing its setup.");
+      const { data: saved, error } = await context.supabase.from("schedule_versions").select("snapshot,result,master_revision").eq("id", master.published_id).eq("academic_year_id", data.year).eq("status", "published").single();
+      if (error || !saved) throw new Error("Published setup unavailable.");
+      if (saved.master_revision !== master.revision) throw new Error("School records have changed. Prepare from current records instead.");
+      const plan = reuseWeek(saved.snapshot as unknown as Plan, saved.result as unknown as SolveResult, data.monday);
+      return { plan, warnings: ["Reused reviewed setup; confirm staff leave, calendar and any week-specific teacher restrictions. Old assignment and weekly-off locks were cleared."], revision: master.revision, publishedId: master.published_id };
+    }
     return { ...makePlan(master.data, data.monday), revision: master.revision,
       publishedId: master.published_id };
   });
@@ -63,6 +73,7 @@ export const generateScheduleDraft = createServerFn({ method: "POST" })
     // Labels are historical display metadata, not optimization inputs.
     result.group_labels = Object.fromEntries(plan.groups.map(g => [g.id, g.label ?? g.class_id]));
     result.teacher_labels = Object.fromEntries(master.data.teachers.map(t => [t.id, t.code + " — " + t.full_name]));
+    result.activity_labels = Object.fromEntries(plan.activities.filter(a => a.label).map(a => [a.id, a.label!]));
     result.subject_labels = Object.fromEntries(master.data.subjects.map(s => [s.id, s.name]));
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: id, error } = await supabaseAdmin.rpc("save_schedule_draft", {
@@ -84,4 +95,19 @@ export const publishScheduleDraft = createServerFn({ method: "POST" })
     });
     if (error || !version) throw new Error(error?.message ?? "Could not publish draft.");
     return { id: version };
+  });
+
+// Optional technical import: validate before allowing imported data into the editor.
+export const reviewImportedPlan = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: unknown) => {
+    const d = object(data);
+    return {year: uuid(d.year), planText: inputText(d.planText, 1_800_000),
+      revision: inputText(d.revision, 32), publishedId: d.publishedId === null ? null : uuid(d.publishedId)};
+  })
+  .handler(async ({data, context}) => {
+    const master = await masterFor(context, data.year);
+    if (master.revision !== data.revision || master.published_id !== data.publishedId)
+      throw new Error("School records or published version changed. Prepare a fresh plan.");
+    return validatePlan(JSON.parse(data.planText), master.data);
   });

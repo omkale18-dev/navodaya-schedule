@@ -18,7 +18,7 @@ export type Group = { id: string; class_id: string; band: string; gender?: "male
 export type Activity = { id: string; kind: Kind; dates: string[]; min_count: number; max_count: number;
   target_count?: number; subject?: string; groups?: string[]; eligible_teachers?: string[];
   mode?: "teach" | "supervise"; gender?: "male" | "female"; windows?: number[][]; block_periods?: number;
-  priority?: number };
+  priority?: number; label?: string };
 export type Lock = { activity: string; teacher: string; date: string; start: number };
 export type Plan = {
   teachers: PlanTeacher[]; subjects: { id: string; name: string; demanding?: boolean }[];
@@ -42,6 +42,7 @@ export type SolveResult = {
   group_labels?: Record<string, string>;
   teacher_labels?: Record<string, string>;
   subject_labels?: Record<string, string>;
+  activity_labels?: Record<string, string>;
 };
 export type PublishedSchedule = {
   id: string; horizon_start: string; horizon_end: string; published_at: string; result: SolveResult;
@@ -113,7 +114,7 @@ export function makePlan(master: Master, monday: string): { plan: Plan; warnings
     const c = master.classes.find(x => x.id === m.class_id);
     if (!s || !c || m.periods_per_week < 1) continue;
     if (s.is_parallel || m.parallel_teacher_id || (Array.isArray(m.allocations) && m.allocations.some(a => a?.parallel_group))) {
-      warnings.push(`${c.name} / ${s.name}: explicitly review split-elective groups and activity periods in Advanced plan data.`);
+      warnings.push(`${c.name} / ${s.name}: explicitly review split-elective groups and activity periods in Curriculum.`);
       // Keep the subject in the template, but mark the unresolved grouping.
     }
     const target = m.periods_per_week;
@@ -129,6 +130,7 @@ export function makePlan(master: Master, monday: string): { plan: Plan; warnings
       const alternatives: string[] = [];
       for (const m of master.mappings.filter(m => m.class_id === c.id && subjects.find(s => s.id === m.subject_id)?.demanding)) {
         const id = prefix + ":" + m.subject_id;
+        if (alternatives.includes(id)) continue;
         alternatives.push(id);
         activities.push({ id, kind: "remedial", dates: [d], groups: classGroups(c.id), subject: m.subject_id,
           mode: "teach", windows: [window], min_count: 0, max_count: 1, target_count: 0, priority: 1 });
@@ -164,7 +166,7 @@ export function makePlan(master: Master, monday: string): { plan: Plan; warnings
   }
   for (const house of ["Aravali", "Nilgiri", "Shivalik", "Udaygiri", "Girls-1", "Girls-2"]) {
     activities.push({ id: "holiday:" + house, kind: "holiday_duty", dates: [holiday],
-      gender: house.startsWith("Girls") ? "female" : "male", windows: [[630, 750]], min_count: 1, max_count: 1 });
+      label: house, gender: house.startsWith("Girls") ? "female" : "male", windows: [[630, 750]], min_count: 1, max_count: 1 });
   }
   if (!master.mappings.length) warnings.push("No approved class-subject mappings exist. Import or configure them first.");
   const plan: Plan = { teachers, subjects, groups,
@@ -205,6 +207,7 @@ export function validatePlan(raw: unknown, master: Master): Plan {
     t.active = live!.is_active && t.active !== false;
     must(Array.isArray(t.subjects) && t.subjects.every(s => subjectIds.has(s)), "Invalid teacher subject list");
     must(Array.isArray(t.roles) && t.roles.every(k => kinds.has(k)), "Invalid teacher role list");
+    must(t.unavailable_dates === undefined || (Array.isArray(t.unavailable_dates) && t.unavailable_dates.every(d=>dates.has(d))), "Invalid unavailable dates");
     must(t.gender === undefined || ["male", "female"].includes(t.gender), "Invalid teacher gender");
   }
   for (const s of p.subjects) {
@@ -223,6 +226,11 @@ export function validatePlan(raw: unknown, master: Master): Plan {
   const sorted = [...dates].sort();
   must((Date.parse(sorted.at(-1)!) - Date.parse(sorted[0])) / 86400000 <= 31, "Planning horizon exceeds 32 days");
   must(p.calendar.some(d => d.teaching), "Include teaching days");
+  must(p.choice_sets === undefined || (Array.isArray(p.choice_sets) && p.choice_sets.every(c=>c&&typeof c.id==="string"&&Array.isArray(c.activities)&&c.activities.every(id=>typeof id==="string")&&Number.isInteger(c.count)&&c.count>=1)), "Invalid session choices");
+  must(p.locked === undefined || (Array.isArray(p.locked)&&p.locked.every(l=>l&&typeof l.activity==="string"&&teacherIds.has(l.teacher)&&dates.has(l.date)&&Number.isInteger(l.start))), "Invalid assignment locks");
+  must(p.locked_weekly_off === undefined || (Array.isArray(p.locked_weekly_off)&&p.locked_weekly_off.every(l=>l&&teacherIds.has(l.teacher)&&dates.has(l.date)&&dates.has(l.duty_date))), "Invalid weekly-off locks");
+  const validWindow=(w:unknown):w is number[]=>Array.isArray(w)&&w.length===2&&w.every(Number.isInteger)&&w[0]>=0&&w[1]<=1440&&w[0]<w[1];
+  must(p.periods===undefined||(p.periods&&typeof p.periods==="object"&&Object.values(p.periods).every(w=>Array.isArray(w)&&w.length>0&&w.every(validWindow))), "Invalid bell timings");
   const groupById = new Map(p.groups.map(g => [g.id, g]));
   for (const a of p.activities) {
     must(kinds.has(a.kind) && Array.isArray(a.dates) && a.dates.length && a.dates.every(d => dates.has(d)), "Invalid activity: " + a.id);
@@ -233,6 +241,8 @@ export function validatePlan(raw: unknown, master: Master): Plan {
       must(a.gender === "male" || a.gender === "female", "Specify gender eligibility: " + a.id);
       if (a.kind === "evening") must(a.groups?.every(g => groupById.get(g)?.gender === a.gender), "Evening group gender mismatch: " + a.id);
     }
+    must(a.windows===undefined||(Array.isArray(a.windows)&&a.windows.every(validWindow)), "Invalid activity time window");
+    if (a.label !== undefined) { must(typeof a.label === "string", "Invalid activity label"); a.label = a.label.trim().slice(0, 120); }
     const validCounts = Number.isInteger(a.min_count) && Number.isInteger(a.max_count) && a.min_count >= 0 && a.max_count >= a.min_count;
     must(validCounts, "Invalid subject/activity bounds: " + a.id);
   }
@@ -280,7 +290,7 @@ export function validatePlan(raw: unknown, master: Master): Plan {
   const physics = p.subjects.filter(s => normalize(s.name) === "physics");
   const chemistry = p.subjects.filter(s => normalize(s.name) === "chemistry");
   const pairs = Array.isArray(p.policy.critical_subject_pairs) ? p.policy.critical_subject_pairs : [];
-  p.policy.critical_subject_pairs = [...pairs, ...physics.flatMap(a => chemistry.map(b => [a.id, b.id]))];
+  p.policy.critical_subject_pairs = [...new Map([...pairs, ...physics.flatMap(a => chemistry.map(b => [a.id, b.id]))].map(pair=>[pair.join(":"),pair])).values()];
   return p;
 }
 
