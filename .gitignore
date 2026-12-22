@@ -39,3 +39,7 @@ dist-ssr
 __pycache__/
 *.py[cod]
 .venv/
+
+# Local synthetic acceptance inputs/results
+/synthetic-school.json
+/website-test-plan.json
