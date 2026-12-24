@@ -56,6 +56,7 @@ jobs:
           cache: npm
       - run: node --experimental-strip-types scripts/test-schedule-plan.mjs
       - run: node --experimental-strip-types scripts/test-schedule-editor.mjs
+      - run: node --experimental-strip-types scripts/test-schedule-historical-import.mjs
       - run: node --experimental-strip-types scripts/test-schedule-views.mjs
       - run: npm ci --no-audit --no-fund
       - run: node --experimental-strip-types scripts/test-schedule-export.mjs
@@ -88,3 +89,5 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f scripts/test-schedule-bootstrap.sql
           for file in supabase/migrations/*.sql; do psql -v ON_ERROR_STOP=1 -f "$file"; done
           psql -v ON_ERROR_STOP=1 -f scripts/test-schedule-versions.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/test-schedule-reviewed-import.sql
+

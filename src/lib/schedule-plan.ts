@@ -85,7 +85,10 @@ function mappingTeachers(m: Master["mappings"][number]): string[] {
   if (m.teacher_id) ids.add(m.teacher_id);
   if (m.parallel_teacher_id) ids.add(m.parallel_teacher_id);
   if (Array.isArray(m.allocations)) for (const a of m.allocations) {
-    if (a && typeof a === "object" && typeof a.teacher_id === "string") ids.add(a.teacher_id);
+    if (a && typeof a === "object") {
+      if (typeof a.teacher_id === "string") ids.add(a.teacher_id);
+      if (Array.isArray(a.candidate_teacher_ids)) for (const id of a.candidate_teacher_ids) if (typeof id === "string") ids.add(id);
+    }
   }
   return [...ids];
 }
@@ -99,20 +102,53 @@ export function makePlan(master: Master, monday: string): { plan: Plan; warnings
     "Confirm staff gender, MOD and holiday-duty eligibility; these are not inferred from names.",
     "Duty, remedial and evening activities are editable planning proposals, not copied historical allocations.",
   ];
+  const reviewed = (m: Master["mappings"][number]) => Array.isArray(m.allocations) && m.allocations.length > 0 &&
+    m.allocations.every(a => a?.source === "reviewed_excel");
+  const imported = master.mappings.some(reviewed);
+  const splitSubjects = new Map<string, Map<string, string[]>>();
+  for (const m of master.mappings.filter(reviewed)) for (const a of m.allocations as {parallel_group?: string}[]) {
+    if (!a.parallel_group) continue;
+    const classPairs = splitSubjects.get(m.class_id) ?? new Map<string,string[]>();
+    const members = classPairs.get(a.parallel_group) ?? [];
+    if (!members.includes(m.subject_id)) members.push(m.subject_id);
+    classPairs.set(a.parallel_group,members);
+    splitSubjects.set(m.class_id,classPairs);
+  }
   const groups: Group[] = [];
   for (const c of master.classes) for (const gender of ["male", "female"] as const) {
     groups.push({ id: c.id + ":" + gender, class_id: c.id, gender, band: c.group_type === "Junior" ? "junior" : "senior",
       label: c.name + (gender === "male" ? " boys" : " girls") });
   }
+  const splitMembership = new Map<string, Record<string,string>>();
+  for (const [cid,pairs] of splitSubjects) for (const [pair,members] of pairs) {
+    if (members.length < 2) throw Error("Incomplete parallel group: " + pair);
+    const prior = groups.filter(g=>g.class_id===cid);
+    if (groups.length - prior.length + prior.length * members.length > 200) throw Error("Too many proposed student groups; review parallel electives.");
+    for (const g of prior) {
+      groups.splice(groups.indexOf(g),1);
+      for (const [index,subject] of members.entries()) {
+        const id=g.id+":"+pair+"="+(index+1);
+        groups.push({...g,id,label:g.label+" · "+pair+"="+(index+1)});
+        splitMembership.set(id,{...splitMembership.get(g.id),[pair]:subject});
+      }
+      splitMembership.delete(g.id);
+    }
+  }
+  if (imported) warnings.push("Excel-imported splits and residential roles are proposals. Confirm staff gender and duty eligibility before generation; honorifics only suggest gender.");
   const subjects = master.subjects.map(s => ({ id: s.id, name: s.name, demanding: isDemanding(s.name) }));
   const teachers: PlanTeacher[] = master.teachers.map(t => {
     const ids = new Set(master.mappings.filter(m => mappingTeachers(m).includes(t.id)).map(m => m.subject_id));
     // Exact normalized subject tokens are suggestions only; administrator can review substitutions.
     const tokens = t.subject.split(/[+,/;]/).map(normalize);
     for (const s of subjects) if (tokens.includes(normalize(s.name))) ids.add(s.id);
-    return { id: t.id, active: t.is_active, subjects: [...ids], roles: [
+    const designation = (t.designation ?? "").toUpperCase();
+    const honorific = t.full_name.toUpperCase();
+    const gender = imported ? /FEMALE/.test(designation) || /^(MRS|MS)\b/.test(honorific) ? "female" :
+      /MALE/.test(designation) || /^MR\b/.test(honorific) ? "male" : undefined : undefined;
+    return { id: t.id, active: t.is_active, subjects: [...ids], gender, roles: [
+        ...(imported && t.is_active ? ["mod" as const, ...(gender ? ["holiday_duty" as const] : [])] : []),
         ...(t.max_remedial > 0 ? ["remedial" as const] : []),
-        ...(t.max_evening > 0 ? ["evening" as const] : []),
+        ...(t.max_evening > 0 && (!imported || gender) ? ["evening" as const] : []),
       ], max_main_weekly: t.max_main_periods, max_remedial_weekly: t.max_remedial,
       max_evening_weekly: t.max_evening, unavailable_dates: [], duty_history: {} };
   });
@@ -123,6 +159,20 @@ export function makePlan(master: Master, monday: string): { plan: Plan; warnings
     const s = master.subjects.find(x => x.id === m.subject_id);
     const c = master.classes.find(x => x.id === m.class_id);
     if (!s || !c || m.periods_per_week < 1) continue;
+    if (reviewed(m)) {
+      const counts = new Map<string,number>();
+      for (const a of m.allocations as {parallel_group?:string;periods_per_week:number}[]) {
+        const pair=a.parallel_group ?? "";
+        counts.set(pair,(counts.get(pair) ?? 0)+a.periods_per_week);
+      }
+      for (const [pair,target] of counts) {
+        const members=classGroups(c.id).filter(id=>!pair || splitMembership.get(id)?.[pair]===s.id);
+        if (!members.length || !Number.isInteger(target) || target<1) throw Error("Invalid reviewed class allocation: "+c.name+" / "+s.name);
+        activities.push({id:"class:"+m.id+(pair?":"+pair:""),kind:"class",dates:days,groups:members,subject:s.id,
+          min_count:pair?target:Math.max(1,target-1),max_count:pair?target:target+1,target_count:target});
+      }
+      continue;
+    }
     if (s.is_parallel || m.parallel_teacher_id || (Array.isArray(m.allocations) && m.allocations.some(a => a?.parallel_group))) {
       warnings.push(`${c.name} / ${s.name}: explicitly review split-elective groups and activity periods in Curriculum.`);
       // Keep the subject in the template, but mark the unresolved grouping.
@@ -139,6 +189,7 @@ export function makePlan(master: Master, monday: string): { plan: Plan; warnings
       const prefix = `remedial:${c.id}:${d}:${window[0]}`;
       const alternatives: string[] = [];
       for (const m of master.mappings.filter(m => m.class_id === c.id && subjects.find(s => s.id === m.subject_id)?.demanding)) {
+        if (!classGroups(c.id).every(g=>activities.some(a=>a.kind==="class"&&a.subject===m.subject_id&&a.groups?.includes(g)))) continue;
         const id = prefix + ":" + m.subject_id;
         if (alternatives.includes(id)) continue;
         alternatives.push(id);
@@ -308,3 +359,4 @@ export const kindLabels: Record<Kind, string> = { class: "Class timetable", reme
 export function clock(minutes: number) {
   return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
+

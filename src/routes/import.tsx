@@ -5,7 +5,9 @@ import {
   saveDirectory,
   directoryErrors,
   type DirectoryDraft,
+  readHistoricalImport, saveHistoricalImport,
 } from "@/lib/excel-import";
+import { historicalErrors, type HistoricalDraft } from "@/lib/historical-import";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,13 +34,15 @@ export const Route = createFileRoute("/import")({
 export function ImportPage() {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<DirectoryDraft | null>(null);
-  const [result, setResult] = useState<{ teachers: number; classes: number } | null>(null);
+  const [historical, setHistorical] = useState<HistoricalDraft | null>(null);
+  const [useRoster,setUseRoster] = useState(true);
+  const [result, setResult] = useState<{ teachers: number; classes: number; subjects?: number; mappings?: number } | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [parsing, setParsing] = useState(false);
   const [importing, setImporting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [reviewed, setReviewed] = useState(false);
-  const errors = draft ? directoryErrors(draft) : [];
+  const errors = historical ? historicalErrors(historical) : draft ? directoryErrors(draft) : [];
   const [parseError, setParseError] = useState<string | null>(null);
 
   const fileNames = useMemo(() => files.map((file) => file.name).join(", "), [files]);
@@ -49,12 +53,15 @@ export function ImportPage() {
     setFiles(nextFiles);
     setResult(null);
     setDraft(null);
+    setHistorical(null);
+    setUseRoster(true);
     setParseError(null);
     if (nextFiles.length === 0) return;
     setParsing(true);
     try {
-      const parsed = await readDirectory(nextFiles);
-      setDraft(parsed);
+      const curriculum = await readHistoricalImport(nextFiles);
+      if (curriculum) setHistorical(curriculum);
+      else setDraft(await readDirectory(nextFiles));
       toast.success("Excel preview ready");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not read Excel file";
@@ -66,18 +73,21 @@ export function ImportPage() {
   }
 
   async function runImport() {
-    if (!draft || !reviewed || importing || directoryErrors(draft).length) return;
+    if ((!draft && !historical) || !reviewed || importing || errors.length) return;
     setConfirmOpen(false);
     setImporting(true);
     setResult(null);
     try {
-      const imported = await saveDirectory(draft);
+      const imported = historical ? await saveHistoricalImport(historical,useRoster) : await saveDirectory(draft!);
       setResult(imported);
       setDraft(null);
+      setHistorical(null);
       setReviewed(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["teachers"] }),
         queryClient.invalidateQueries({ queryKey: ["classes"] }),
+        queryClient.invalidateQueries({ queryKey: ["subjects"] }),
+        queryClient.invalidateQueries({ queryKey: ["class_subjects"] }),
       ]);
       toast.success("Imported into Supabase");
     } catch (error) {
@@ -97,7 +107,7 @@ export function ImportPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Excel Import</h1>
           <p className="mt-1 text-muted-foreground">
-            Import teacher short forms, full names and classes.
+            Upload your staff list and class timetable to prepare the scheduling engine.
           </p>
         </div>
         <Badge variant="secondary" className="w-fit">
@@ -119,7 +129,7 @@ export function ImportPage() {
           <div className="space-y-1">
             <h2 className="text-xl font-semibold">Upload Excel files</h2>
             <p className="text-sm text-muted-foreground">
-              Select a staff list, a class timetable or both.
+              For full timetable import, select the CLASS TT and staff short-code workbooks together. A staff list alone updates the directory.
             </p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -133,7 +143,7 @@ export function ImportPage() {
             />
             <Button
               onClick={() => setConfirmOpen(true)}
-              disabled={!draft || parsing || importing || errors.length > 0 || !reviewed}
+              disabled={(!draft && !historical) || parsing || importing || errors.length > 0 || !reviewed}
             >
               {importing ? (
                 "Importing..."
@@ -256,13 +266,72 @@ export function ImportPage() {
           </fieldset>
         </>
       )}
+      {historical && (
+        <>
+          <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+            <StatCard label="Teachers" value={historical.teachers.length} />
+            <StatCard label="Classes" value={historical.classes.length} />
+            <StatCard label="Subjects" value={historical.subjects.length} />
+            <StatCard label="Parallel periods" value={historical.paired} />
+          </div>
+          <Card className="p-5 space-y-4">
+            <h2 className="font-semibold">Review imported curriculum</h2>
+            <p className="text-sm text-muted-foreground">{historical.occupied} occupied timetable cells. The engine will generate new placements using these weekly subject requirements.</p>
+            <details>
+              <summary className="cursor-pointer font-medium">Staff names and teaching subjects</summary>
+              <div className="max-h-96 overflow-auto mt-3">
+                <table className="w-full text-sm text-left">
+                  <thead><tr><th>Code</th><th>Name</th><th>Designation</th><th>Subjects</th></tr></thead>
+                  <tbody>{historical.teachers.map((t,i)=><tr key={t.code}>
+                    <td>{t.code}</td><td className="p-1"><Input disabled={importing} value={t.full_name} aria-label={"Name for "+t.code}
+                      onChange={e=>{setHistorical({...historical,teachers:historical.teachers.map((x,j)=>i===j?{...x,full_name:e.target.value}:x)});setReviewed(false);}} /></td>
+                    <td>{t.designation}</td><td>{t.subjects.join(", ")}</td></tr>)}</tbody>
+                </table>
+              </div>
+            </details>
+            <details>
+              <summary className="cursor-pointer font-medium">Class subject periods</summary>
+              <div className="max-h-96 overflow-auto mt-3">
+                <table className="w-full text-sm text-left">
+                  <thead><tr><th>Class</th><th>Subject</th><th>Periods/week</th><th>Split</th><th>Source code</th></tr></thead>
+                  <tbody>{historical.mappings.map((m,i)=><tr key={i}><td>{m.class_name}</td><td>{m.subject_name}</td>
+                    <td>{m.periods_per_week}</td><td>{m.parallel_group || "—"}</td><td>{m.source_code}</td></tr>)}</tbody>
+                </table>
+              </div>
+            </details>
+            {historical.mappings.some(m=>!m.teacher_code) && <div className="space-y-2">
+              <h3 className="font-medium">Unlisted teacher codes</h3>
+              <p className="text-sm text-muted-foreground">Select a qualified pool or individual teacher. The source code stays in the record; no name is guessed.</p>
+              {[...new Map(historical.mappings.filter(m=>!m.teacher_code).map(m=>[m.source_code+" / "+m.subject_name,m])).entries()].map(([key,m])=>{
+                const qualified=historical.teachers.filter(t=>t.subjects.includes(m.subject_name.replace(/ \((Local|Migration)\)$/,"")));
+                return <label key={key} className="grid gap-1 text-sm sm:grid-cols-2 items-center"><span>{key}</span>
+                  <select className="rounded border bg-background p-2" disabled={importing}
+                    value={m.candidate_teacher_codes.length===1?m.candidate_teacher_codes[0]:"pool"}
+                    onChange={e=>{const selected=e.target.value;setHistorical({...historical,mappings:historical.mappings.map(x=>x.source_code===m.source_code&&x.subject_name===m.subject_name?{...x,candidate_teacher_codes:selected==="pool"?qualified.map(t=>t.code):[selected]}:x)});setReviewed(false);}}>
+                    <option value="pool">Smart engine — {qualified.map(t=>t.code).join(", ") || "no eligible teachers"}</option>
+                    {qualified.map(t=><option key={t.code} value={t.code}>{t.code} — {t.full_name}</option>)}
+                  </select>
+                </label>;
+              })}
+            </div>}
+            <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">{historical.warnings.map(w=><li key={w}>{w}</li>)}</ul>
+            {errors.length>0 && <Alert variant="destructive"><AlertTitle>Resolve before importing</AlertTitle><AlertDescription>{errors.join("; ")}</AlertDescription></Alert>}
+            <label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={useRoster} disabled={importing} onChange={e=>{setUseRoster(e.target.checked);setReviewed(false);}} />
+              Use only uploaded staff for new schedules (other teacher records are kept but made inactive).
+            </label>
+            <label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={reviewed} disabled={importing} onChange={e=>setReviewed(e.target.checked)} />
+              I reviewed the workbook, teacher pools and proposed limits. Replace weekly subject requirements for these classes. Saved schedules remain unchanged.
+            </label>
+          </Card>
+        </>
+      )}
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Save these records to the school database?</AlertDialogTitle>
             <AlertDialogDescription>
-              Import {draft?.teachers.length} teachers and {draft?.classes.length} classes? Matching
-              short forms update teacher names. Existing classes are kept.
+              {historical ? `Import ${historical.teachers.length} teachers, ${historical.classes.length} classes and ${historical.subjects.length} subjects? This replaces curriculum for the uploaded classes and resets uploaded staff planning limits to the reviewed proposals. ${useRoster?"Other staff become inactive. ":""}Saved schedules remain unchanged.` :
+                `Import ${draft?.teachers.length} teachers and ${draft?.classes.length} classes? Matching short forms update teacher names. Existing classes are kept.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -282,7 +351,8 @@ export function ImportPage() {
           <UploadCloud className="h-4 w-4" />
           <AlertTitle>Import complete</AlertTitle>
           <AlertDescription>
-            Saved {result.teachers} teachers and added {result.classes} new classes.
+            {result.subjects !== undefined ? <>Saved {result.teachers} teachers, {result.classes} classes and {result.subjects} subjects. <a className="underline font-medium" href="/generate">Open Generate</a> to review the plan and generate a schedule.</> :
+              <>Saved {result.teachers} teachers and added {result.classes} new classes.</>}
           </AlertDescription>
         </Alert>
       )}
@@ -298,3 +368,4 @@ function StatCard({ label, value }: { label: string; value: number }) {
     </Card>
   );
 }
+
