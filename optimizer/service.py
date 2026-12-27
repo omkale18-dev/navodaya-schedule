@@ -75,14 +75,16 @@ def handler_for(secret):
                                    ("subjects", 150), ("activities", 2000)):
                     if not isinstance(snapshot.get(key), list) or len(snapshot[key]) > limit:
                         raise ValueError(f"Invalid or oversized {key}")
-                output = solve(snapshot, seconds)
-                self.send_json(200, output)
+                status, output = 200, solve(snapshot, seconds)
             except (ValueError, KeyError, TypeError, IndexError, OverflowError) as exc:
-                self.send_json(422, {"message": str(exc)[:500]})
+                status, output = 422, {"message": str(exc)[:500]}
             except Exception:
-                self.send_json(500, {"message": "Scheduler failed; no schedule was saved"})
+                status, output = 500, {"message": "Scheduler failed; no schedule was saved"}
             finally:
+                # Release the solver slot before the client can receive a
+                # completed response and submit its next request.
                 capacity.release()
+            self.send_json(status, output)
 
     return Handler
 
