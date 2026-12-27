@@ -48,10 +48,10 @@ function ExportPage() {
   if (published.data) {
     const v = published.data;
     return <div className="p-8 max-w-3xl mx-auto space-y-4"><h1 className="text-3xl font-semibold">Reports & export</h1>
-      <Card className="p-6 space-y-3"><h2 className="font-semibold">Published dated schedule</h2>
-        <p className="text-sm text-muted-foreground">{v.horizon_start} – {v.horizon_end}. Print-ready class, teacher and day-wise grids, remedial and evening study, MOD, holiday duty, weekly offs, combined duties, workload and assignment details. Reports use only dates in this published version.</p>
+      <Card className="p-6 space-y-3"><h2 className="font-semibold">{v.result.schedule_kind==="routine"?"Regular timetable":"Published weekly schedule"}</h2>
+        <p className="text-sm text-muted-foreground">{v.result.schedule_kind==="routine"?"Recurring Monday–Saturday schedule.":v.horizon_start+" – "+v.horizon_end+". Includes weekly duties, offs and substitutions."} Print-ready class, teacher and day-wise grids, remedial, evening study and workload.</p>
         <ScheduleDownload result={v.result} start={v.horizon_start} end={v.horizon_end} status="published" yearLabel={activeYear?.year_label}/>
-      </Card></div>;
+      </Card>{v.routine&&<Card className="p-6 space-y-3"><h2 className="font-semibold">Regular timetable</h2><p className="text-sm text-muted-foreground">Download the unchanged weekly pattern.</p><ScheduleDownload result={v.routine.result} start={v.routine.horizon_start} end={v.routine.horizon_end} status="published" yearLabel={activeYear?.year_label}/></Card>}</div>;
   }
   return (
     <div className="p-8 max-w-3xl mx-auto">

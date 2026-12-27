@@ -11,6 +11,7 @@ export type GridRow = {key:string;label:string;detail?:string;cells:string[]};
 export type ReportGrid = {title:string;rowLabel:string;columns:GridColumn[];rows:GridRow[];note?:string};
 export const dayName = (d:string) => new Date(d+"T00:00:00Z").toLocaleDateString("en-IN",{weekday:"short",timeZone:"UTC"});
 export const dateLabel = (d:string) => dayName(d)+" "+d;
+export const scheduleDayLabel=(r:SolveResult,d:string)=>r.schedule_kind==="routine"?dayName(d):dateLabel(d);
 export const timeLabel = (a:Assignment) => a.kind==="mod"?"Daily duty":clock(a.start)+"–"+clock(a.end);
 export const assignmentLabel = (r:SolveResult,a:Assignment) => r.activity_labels?.[a.activity]??(a.kind==="holiday_duty"?a.activity.replace(/^holiday:/,""):kindLabels[a.kind]);
 export const teacherName = (r:SolveResult,id:string) => r.teacher_labels?.[id]??r.report_metadata?.teachers.find(t=>t.id===id)?.full_name??id;
@@ -71,9 +72,9 @@ const dutyColumn:GridColumn={key:"duties",label:"Duty / weekly off"};
 const countLabel=(a:Assignment)=>a.period_count>1?" ("+a.period_count+"-period block)":"";
 function classText(r:SolveResult,a:Assignment,ids:string[]){
   const qualifier=ids.every(g=>a.groups.includes(g))?"":"\n"+a.groups.filter(g=>ids.includes(g)).map(g=>groupName(r,g)).join(", ");
-  return (a.kind==="evening"?"Supervision":subjectName(r,a))+" ("+teacherCode(r,a.teacher)+")"+countLabel(a)+qualifier;
+  return (a.kind==="evening"?"Supervision":subjectName(r,a))+" ("+teacherCode(r,a.teacher)+")"+(a.replaced_teacher?" · cover for "+teacherCode(r,a.replaced_teacher):"")+countLabel(a)+qualifier;
 }
-const teacherText=(r:SolveResult,a:Assignment)=>groupDescription(r,a.groups)+"\n"+subjectName(r,a)+countLabel(a);
+const teacherText=(r:SolveResult,a:Assignment)=>groupDescription(r,a.groups)+"\n"+subjectName(r,a)+countLabel(a)+(a.replaced_teacher?" · cover for "+teacherCode(r,a.replaced_teacher):"");
 function formatSessions(r:SolveResult,as:Assignment[],kind:"remedial"|"evening",groups?:string[]) {
   return as.filter(a=>a.kind===kind).sort((a,b)=>a.start-b.start||a.teacher.localeCompare(b.teacher)).map(a=>
     timeLabel(a)+"\n"+(groups?classText(r,a,groups):groupDescription(r,a.groups)+(kind==="remedial"?"\n"+subjectName(r,a):""))
@@ -88,7 +89,7 @@ export function buildGrid(r:SolveResult,scope:ReportScope,id:string):ReportGrid 
   const groups=scope==="class"?cls?.groups??[]:undefined;
   const columns=[...academicColumns(r,groups),...extras,...(scope==="class"?[]:[dutyColumn])];
   const dates=scope==="class"?teachingDates(r):reportDates(r);
-  const selectors=scope==="day"?teacherIds(r).map(t=>({id:t,date:id,label:teacherName(r,t),detail:designation(r,t)})):dates.map(d=>({id:scope==="teacher"?id:"",date:d,label:dateLabel(d),detail:undefined}));
+  const selectors=scope==="day"?teacherIds(r).map(t=>({id:t,date:id,label:teacherName(r,t),detail:designation(r,t)})):dates.map(d=>({id:scope==="teacher"?id:"",date:d,label:scheduleDayLabel(r,d),detail:undefined}));
   const rows=selectors.map(s=>{
     const as=r.assignments.filter(a=>a.date===s.date&&(groups?classRelevant(a,groups):a.teacher===s.id));
     const cells=columns.map(c=>{
@@ -99,7 +100,7 @@ export function buildGrid(r:SolveResult,scope:ReportScope,id:string):ReportGrid 
     });
     return {key:scope==="day"?s.id:s.date,label:s.label,detail:s.detail,cells};
   });
-  return {title:scope==="class"?cls?.name??id:scope==="teacher"?teacherName(r,id):dateLabel(id),rowLabel:scope==="day"?"Teacher":"Date",columns,rows,
+  return {title:scope==="class"?cls?.name??id:scope==="teacher"?teacherName(r,id):scheduleDayLabel(r,id),rowLabel:scope==="day"?"Teacher":r.schedule_kind==="routine"?"Day":"Date",columns,rows,
     note:!r.report_metadata?"Older saved version: groups and actual assignment intervals are shown without reconstructing class membership or bell periods.":undefined};
 }
 export function weekStart(date:string){

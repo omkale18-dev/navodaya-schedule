@@ -7,7 +7,7 @@ import { assignmentLabel, buildGrid, combinedDuties, dayName, designation, group
   groupName, reportClasses, reportDates, subjectName, teacherCode, teacherIds, teacherName,
   timeLabel, workloadBuckets, workloadKinds, workloadRows, type ReportGrid, type WorkloadScope } from "./schedule-views.ts";
 
-export type ExportContext = {start:string;end:string;status:string;yearLabel?:string};
+export type ExportContext = {start:string;end:string;status:string;yearLabel?:string;recurring?:boolean};
 type Value = string|number|Date|null;
 const school = "PM SHRI SCHOOL JAWAHAR NAVODAYA VIDYALAYA, SATARA";
 const palette={ink:"FF233B50",header:"FFE4EDF3",line:"FFBCCCD6",stripe:"FFF5F8FA",break:"FFF1F2F4"};
@@ -45,7 +45,7 @@ function baseSheet(wb:ExcelJS.Workbook,name:string,title:string,ctx:ExportContex
   widths.forEach((w,i)=>{ws.getColumn(i+1).width=w;});
   mergedText(ws,1,widths.length,school,14,true);
   mergedText(ws,2,widths.length,title,12,true);
-  mergedText(ws,3,widths.length,ctx.status.toUpperCase()+"  |  "+ctx.start+" to "+ctx.end+(ctx.yearLabel?"  |  Academic year "+ctx.yearLabel:""),10);
+  mergedText(ws,3,widths.length,ctx.status.toUpperCase()+"  |  "+(ctx.recurring?"Recurring Monday–Saturday":ctx.start+" to "+ctx.end)+(ctx.yearLabel?"  |  Academic year "+ctx.yearLabel:""),10);
   ws.headerFooter.oddFooter="&L"+ctx.status.toUpperCase()+"&RPage &P of &N";
   ws.pageSetup.printTitlesRow="1:4";
   return ws;
@@ -98,44 +98,45 @@ export function buildScheduleWorkbook(r:SolveResult,ctx:ExportContext) {
   const wb=new ExcelJS.Workbook();
   wb.creator="JNV Satara Schedule Management";
   const dates=reportDates(r), teachers=teacherIds(r), classes=reportClasses(r);
+  const reportDate=(d:string)=>ctx.recurring?dayName(d):date(d);
   gridSheet(wb,"Class TT","CLASS-WISE TIME TABLE",ctx,classes.map(c=>buildGrid(r,"class",c.id)),false);
   gridSheet(wb,"Teacher TT","TEACHER-WISE TIME TABLE",ctx,teachers.map(t=>buildGrid(r,"teacher",t)),true);
   gridSheet(wb,"Day-wise TT","DAY-WISE STAFF TIME TABLE",ctx,dates.map(d=>buildGrid(r,"day",d)),true);
   for(const [kind,name,title] of [["remedial","Remedial","REMEDIAL TEACHING / SUPERVISED STUDY"],["evening","Evening Study","EVENING STUDY SUPERVISION"]] as const){
     const as=sortAssignments(r.assignments.filter(a=>a.kind===kind));
     tableSheet(wb,name,title,ctx,["Date","Day","Time","Class / group",kind==="remedial"?"Subject / mode":"Activity","Teacher"],
-      as.map(a=>[date(a.date),dayName(a.date),timeLabel(a),groupDescription(r,a.groups),kind==="remedial"?subjectName(r,a):"Supervision",teacherName(r,a.teacher)]),
+      as.map(a=>[reportDate(a.date),dayName(a.date),timeLabel(a),groupDescription(r,a.groups),kind==="remedial"?subjectName(r,a):"Supervision",teacherName(r,a.teacher)]),
       [16,10,18,38,26,33]);
   }
   const daily=combinedDuties(r);
   const modRows:Value[][]=[];
   for(const d of daily){
-    for(const a of d.mod)modRows.push([modRows.length+1,date(d.date),dayName(d.date),teacherName(r,a.teacher),designation(r,a.teacher),""]);
-    if(d.holiday.length)modRows.push([modRows.length+1,date(d.date),dayName(d.date),"Group MOD (see Holiday Duty)","",""]);
+    for(const a of d.mod)modRows.push([modRows.length+1,reportDate(d.date),dayName(d.date),teacherName(r,a.teacher),designation(r,a.teacher),""]);
+    if(d.holiday.length)modRows.push([modRows.length+1,reportDate(d.date),dayName(d.date),"Group MOD (see Holiday Duty)","",""]);
   }
   tableSheet(wb,"MOD Duty","MOD DUTY REGISTER",ctx,["Sr. no.","Date","Day","Name of MOD teacher","Designation","Sign"],modRows,[9,17,11,38,24,14],{signature:true});
   const holiday=sortAssignments(r.assignments.filter(a=>a.kind==="holiday_duty"));
   const offFor=(a:Assignment)=>r.weekly_off.find(o=>o.teacher===a.teacher&&o.duty_date===a.date);
   tableSheet(wb,"Holiday Duty","HOLIDAY GROUP DUTY REGISTER",ctx,["Sr. no.","Duty date","Day","Teacher","Designation","House / role","Duty time","Class / group","Compensatory off","Sign"],
-    holiday.map((a,i)=>[i+1,date(a.date),dayName(a.date),teacherName(r,a.teacher),designation(r,a.teacher),assignmentLabel(r,a),timeLabel(a),a.groups.length?groupDescription(r,a.groups):"Not specified",offFor(a)?date(offFor(a)!.date):"Not allocated",""]),
+    holiday.map((a,i)=>[i+1,reportDate(a.date),dayName(a.date),teacherName(r,a.teacher),designation(r,a.teacher),assignmentLabel(r,a),timeLabel(a),a.groups.length?groupDescription(r,a.groups):"Not specified",offFor(a)?reportDate(offFor(a)!.date):"Not allocated",""]),
     [9,16,10,33,22,20,18,25,18,12],{signature:true});
   const offs=[...r.weekly_off].sort((a,b)=>a.date.localeCompare(b.date)||teacherName(r,a.teacher).localeCompare(teacherName(r,b.teacher)));
   tableSheet(wb,"Weekly Off","COMPENSATORY WEEKLY OFF REGISTER",ctx,["Sr. no.","Off date","Day","Teacher","Designation","Holiday duty date","House / role","Sign"],
-    offs.map((o,i)=>[i+1,date(o.date),dayName(o.date),teacherName(r,o.teacher),designation(r,o.teacher),date(o.duty_date),holiday.filter(a=>a.teacher===o.teacher&&a.date===o.duty_date).map(a=>assignmentLabel(r,a)).join(", "),""]),
+    offs.map((o,i)=>[i+1,reportDate(o.date),dayName(o.date),teacherName(r,o.teacher),designation(r,o.teacher),reportDate(o.duty_date),holiday.filter(a=>a.teacher===o.teacher&&a.date===o.duty_date).map(a=>assignmentLabel(r,a)).join(", "),""]),
     [9,17,11,34,23,19,22,14],{signature:true});
   tableSheet(wb,"Combined Duty","ALL SCHEDULED DUTIES",ctx,["Sr. no.","Date","Day","MOD","Holiday group duty","Evening study","Weekly off"],
-    daily.map((d,i)=>[i+1,date(d.date),dayName(d.date),d.mod.map(a=>teacherCode(r,a.teacher)).join(", ")|| (d.holiday.length?"Group MOD":""),d.holiday.map(a=>assignmentLabel(r,a)+": "+teacherCode(r,a.teacher)).join("\n"),
+    daily.map((d,i)=>[i+1,reportDate(d.date),dayName(d.date),d.mod.map(a=>teacherCode(r,a.teacher)).join(", ")|| (d.holiday.length?"Group MOD":""),d.holiday.map(a=>assignmentLabel(r,a)+": "+teacherCode(r,a.teacher)).join("\n"),
       d.evening.map(a=>timeLabel(a)+" "+groupDescription(r,a.groups)+": "+teacherCode(r,a.teacher)).join("\n"),d.off.map(o=>teacherCode(r,o.teacher)).join(", ")]),
     [9,16,11,20,33,53,25],{signature:true});
   const workload:Value[][]=[];
-  for(const scope of ["horizon","week","month"] as WorkloadScope[])for(const bucket of workloadBuckets(r,scope))for(const row of workloadRows(r,scope,bucket.id)){
+  for(const scope of (ctx.recurring?["horizon"]:["horizon","week","month"]) as WorkloadScope[])for(const bucket of workloadBuckets(r,scope))for(const row of workloadRows(r,scope,bucket.id)){
     workload.push([scope==="horizon"?"Horizon total":scope==="week"?"Weekly":"Monthly",bucket.label,teacherName(r,row.id),designation(r,row.id),...workloadKinds.map(k=>row.counts[k])]);
   }
-  tableSheet(wb,"Workload","WORKLOAD (ONLY DATES IN THIS VERSION)",ctx,["Scope","Period","Teacher","Designation","Class periods","Remedial sessions","Evening sessions","MOD duties","Holiday duties","Weekly offs"],workload,[17,23,33,22,16,16,16,14,14,14]);
+  tableSheet(wb,"Workload",ctx.recurring?"REGULAR WEEKLY WORKLOAD":"WORKLOAD (ONLY DATES IN THIS VERSION)",ctx,["Scope","Period","Teacher","Designation","Class periods","Remedial sessions","Evening sessions","MOD duties","Holiday duties","Weekly offs"],workload,[17,23,33,22,16,16,16,14,14,14]);
   // Exact audit rows remain available even when a block appears in multiple
   // visual period cells. This is the source for checking assignment counts.
-  tableSheet(wb,"Assignments","ASSIGNMENT DETAILS",ctx,["Date","Start","End","Activity","Student groups","Subject / mode","Teacher","Academic periods"],
-    sortAssignments(r.assignments).map(a=>[date(a.date),a.kind==="mod"?null:a.start/1440,a.kind==="mod"?null:a.end/1440,assignmentLabel(r,a),a.groups.map(g=>groupName(r,g)).join(", "),subjectName(r,a),teacherName(r,a.teacher),a.period_count]),
-    [16,10,10,22,49,26,33,15],{timeColumns:[2,3]});
+  tableSheet(wb,"Assignments","ASSIGNMENT DETAILS",ctx,["Date","Start","End","Activity","Student groups","Subject / mode","Teacher","Academic periods","Cover for"],
+    sortAssignments(r.assignments).map(a=>[reportDate(a.date),a.kind==="mod"?null:a.start/1440,a.kind==="mod"?null:a.end/1440,assignmentLabel(r,a),a.groups.map(g=>groupName(r,g)).join(", "),subjectName(r,a),teacherName(r,a.teacher),a.period_count,a.replaced_teacher?teacherName(r,a.replaced_teacher):""]),
+    [16,10,10,22,49,26,33,15,33],{timeColumns:[2,3]});
   return wb;
 }

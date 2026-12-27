@@ -6,11 +6,12 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { Wand2, ShieldCheck, AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
-import { academicYearsQuery, teachersQuery, classesQuery, scheduleVersionsQuery, readScheduleVersion } from "@/lib/queries";
+import { academicYearsQuery, teachersQuery, classesQuery, scheduleVersionsQuery, readScheduleVersion, publishedScheduleQuery } from "@/lib/queries";
 import { prepareSchedulePlan, generateScheduleDraft, publishScheduleDraft, reviewImportedPlan } from "@/lib/scheduling.functions";
 import { nextMonday, type Plan, type Assignment, type SolveResult } from "@/lib/schedule-plan";
 import { preflight, teachingDates, refreshSmartRemedial, type PlanIssue } from "@/lib/plan-editor";
 import { ScheduleReport, ScheduleWorkload, ScheduleDownload } from "@/components/ScheduleReport";
+import { SubstitutionPanel } from "@/components/SubstitutionPanel";
 import { ScheduleSetup, field } from "@/components/ScheduleSetup";
 
 export const Route = createFileRoute("/generate")({
@@ -19,7 +20,7 @@ export const Route = createFileRoute("/generate")({
   },
   component: GeneratePage,
 });
-const steps = ["Week","Staff","Curriculum","Activities","Review","Results"] as const;
+const steps = ["Setup","Staff","Curriculum","Activities","Review","Results"] as const;
 const sectionStep = {staff:1,classes:2,activities:3} as const;
 type Review = { id: string; status: string; result: SolveResult; start: string; end: string };
 function GeneratePage() {
@@ -28,6 +29,7 @@ function GeneratePage() {
   const { data: classes } = useSuspenseQuery(classesQuery);
   const active = years.find(y => y.is_active);
   const versions = useQuery(scheduleVersionsQuery(active?.id ?? null));
+  const published=useQuery(publishedScheduleQuery(active?.id??null));
   const qc = useQueryClient();
   const prepare = useServerFn(prepareSchedulePlan), generate = useServerFn(generateScheduleDraft), publish = useServerFn(publishScheduleDraft), importPlan = useServerFn(reviewImportedPlan);
   const [monday,setMonday] = useState(nextMonday);
@@ -53,14 +55,14 @@ function GeneratePage() {
     catch(e){setFailure(e instanceof Error?e.message:"Unable to update plan.");}
   };
   const acceptPlan=(p:Plan)=>{setPlan(p);setReviewed(false);setApprovePublish(false);setTechnical("");};
-  async function createPlan(reusePublished=false) {
+  async function createPlan(mode:"routine"|"operations"="routine") {
     if(!active)return;
     if(plan&&dirty&&!window.confirm("Replace your unsaved planning changes?"))return;
     setBusy("Preparing plan…");setFailure("");
     try {
-      const out=await prepare({data:{year:active.id,monday,reusePublished}});
+      const out=await prepare({data:{year:active.id,monday,mode}});
       acceptPlan(out.plan);setRevision(out.revision);setPublishedId(out.publishedId);setWarnings(out.warnings);
-      setReview(null);setDirty(true);setStep(1);
+      setReview(null);setDirty(true);setStep(mode==="operations"?4:1);
     } catch(e){setFailure(e instanceof Error?e.message:"Plan preparation failed.");}
     finally{setBusy("");}
   }
@@ -118,21 +120,30 @@ function GeneratePage() {
   }
   const dates=plan?teachingDates(plan):[];
   return <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-5">
-    <header><h1 className="text-3xl font-semibold tracking-tight">Generate schedule</h1><p className="text-muted-foreground mt-1">Set up the week, review the requirements, generate and publish.</p></header>
+    <header><h1 className="text-3xl font-semibold tracking-tight">Generate schedule</h1><p className="text-muted-foreground mt-1">Generate a recurring timetable, plan weekly duties, and manage daily substitutions.</p></header>
     {!active&&<Card className="p-4 text-destructive">No active academic year is configured.</Card>}
-    <nav aria-label="Scheduling steps" className="flex flex-wrap gap-2">{steps.map((s,i)=><Button key={s} size="sm" variant={step===i?"default":"outline"} aria-current={step===i?"step":undefined} disabled={!!busy||(i>0&&!plan)||(i===5&&!review)} onClick={()=>{setStep(i);setFailure("");}}>{i+1}. {s}</Button>)}</nav>
+    <nav aria-label="Scheduling steps" className="flex flex-wrap gap-2">{steps.map((s,i)=><Button key={s} size="sm" variant={step===i?"default":"outline"} aria-current={step===i?"step":undefined} disabled={!!busy||(i>0&&!plan)||(i===5&&!review)||(plan?.planning_mode==="operations"&&i>=1&&i<=3)} onClick={()=>{setStep(i);setFailure("");}}>{i+1}. {s}</Button>)}</nav>
     {failure&&<Card role="alert" className="p-4 border-destructive text-sm flex gap-2"><AlertTriangle className="h-5 w-5 shrink-0"/>{failure}</Card>}
     {busy&&<Card className="p-4 text-sm" role="status">{busy}</Card>}
-    {step===0&&<Card className="p-5 space-y-4"><h2 className="font-semibold text-lg">Select the teaching week</h2>
-      <label className="text-sm">Teaching week starts Monday<input className={field+" block mt-1"} type="date" value={monday} onChange={e=>setMonday(e.target.value)}/></label>
-      <div className="flex flex-wrap gap-2"><Button disabled={!active||!!busy} onClick={()=>createPlan()}>Prepare from current records</Button>
-        <Button variant="outline" disabled={!active||!!busy||!versions.data?.some(v=>v.status==="published")} onClick={()=>createPlan(true)}>Reuse published setup</Button></div>
-      <p className="text-sm text-muted-foreground">Reuse preserves reviewed groups, curriculum and staff role settings for a later week if school records are unchanged. Assignments, dates and weekly offs are calculated again.</p>
-      <label className="text-sm">Version history<select className={field+" block mt-1"} value="" disabled={!!busy} onChange={e=>{if(e.target.value)void openVersion(e.target.value);}}><option value="">Open saved version…</option>{versions.data?.map(v=><option key={v.id} value={v.id}>{v.status} · {v.horizon_start} – {v.horizon_end} · {new Date(v.created_at).toLocaleDateString()}</option>)}</select></label>
-      {versions.isError&&<p className="text-sm text-destructive">Version history unavailable. Verify the scheduling migration.</p>}
-    </Card>}
+    {step===0&&<div className="space-y-4">
+      <div className="grid md:grid-cols-2 gap-4">
+        <Card className="p-5 space-y-3"><h2 className="font-semibold text-lg">Regular timetable</h2>
+          <p className="text-sm text-muted-foreground">Generate the Monday–Saturday academic, remedial and evening study pattern once. It repeats until you publish a new regular timetable.</p>
+          <Button disabled={!active||!!busy} onClick={()=>createPlan("routine")}>Prepare regular timetable</Button>
+          {published.data?.result.schedule_kind==="routine"||published.data?.routine?<p className="text-sm text-emerald-600">Regular timetable published.</p>:null}
+        </Card>
+        <Card className="p-5 space-y-3"><h2 className="font-semibold text-lg">Weekly duties & offs</h2>
+          <p className="text-sm text-muted-foreground">Generate MOD, Sunday duty and earned weekly offs. Lesson timings and subjects stay fixed; qualified cover is allocated if needed.</p>
+          <label className="text-sm">Teaching week starts Monday<input className={field+" block mt-1"} type="date" value={monday} onChange={e=>setMonday(e.target.value)}/></label>
+          <Button disabled={!active||!!busy||!(published.data?.result.schedule_kind==="routine"||published.data?.routine)} onClick={()=>createPlan("operations")}>Prepare weekly duties</Button>
+        </Card>
+      </div>
+      {active&&published.data?.result.schedule_kind==="operations"&&<SubstitutionPanel key={published.data.id} year={active.id} version={published.data} onDraft={id=>{void qc.invalidateQueries({queryKey:["schedule-versions"]});void openVersion(id);}}/>}
+      <Card className="p-5"><label className="text-sm">Version history<select className={field+" block mt-1"} value="" disabled={!!busy} onChange={e=>{if(e.target.value)void openVersion(e.target.value);}}><option value="">Open saved version…</option>{versions.data?.map(v=><option key={v.id} value={v.id}>{v.status} · {v.horizon_start} – {v.horizon_end} · {new Date(v.created_at).toLocaleDateString()}</option>)}</select></label>
+      {versions.isError&&<p className="text-sm text-destructive">Version history unavailable. Verify the scheduling migration.</p>}</Card>
+    </div>}
     {plan&&step>0&&step<5&&<Card className="p-5 space-y-4">
-      <div className="flex justify-between gap-2 flex-wrap text-xs text-muted-foreground"><span>{dates[0]} – {dates.at(-1)} · {dates.length} teaching days</span><span>{dirty?"Unsaved setup":"Saved version"}</span></div>
+      <div className="flex justify-between gap-2 flex-wrap text-xs text-muted-foreground"><span>{plan.planning_mode==="routine"?"Monday–Saturday · recurring pattern":dates[0]+" – "+dates.at(-1)+" · "+dates.length+" teaching days"}</span><span>{dirty?"Unsaved setup":"Saved version"}</span></div>
       {step<4&&<fieldset disabled={!!busy} className="space-y-4 min-w-0"><ScheduleSetup plan={plan} edit={edit} teacherNames={teacherNames} classNames={classNames} section={(["staff","classes","activities"] as const)[step-1]}/></fieldset>}
       {step===4&&<>
         <h2 className="font-semibold text-lg">Review before generation</h2>
@@ -147,24 +158,24 @@ function GeneratePage() {
         {warnings.length>0&&<details className="border rounded-md p-3"><summary className="cursor-pointer text-sm font-medium">Setup notes ({warnings.length})</summary><ul className="text-sm mt-2 list-disc pl-5 space-y-1">{warnings.map((w,i)=><li key={i}>{w}</li>)}</ul></details>}
         {issues.length>0?<div className="border border-destructive rounded-md p-3 space-y-2"><h3 className="font-semibold text-sm text-destructive">{issues.length} issues to fix</h3>{(["staff","classes","activities"] as const).map(section=>{const xs=issues.filter(x=>x.section===section);return xs.length>0&&<details key={section} open><summary className="cursor-pointer text-sm capitalize">{steps[sectionStep[section]]} ({xs.length})</summary><ul className="list-disc pl-5 text-sm max-h-48 overflow-y-auto">{xs.map(x=><li key={x.message}>{issueText(x)}</li>)}</ul><Button size="sm" variant="outline" className="mt-2" onClick={()=>setStep(sectionStep[section])}>Fix {steps[sectionStep[section]].toLowerCase()}</Button></details>;})}</div>:<p className="flex gap-2 text-sm items-center"><ShieldCheck className="text-emerald-600 h-5 w-5"/>Basic checks passed. The solver will still verify the complete constraints.</p>}
         <p className="text-sm text-muted-foreground">Hard rules: six class periods per teacher per day, at most three consecutive periods and three demanding subjects per class per day, school recess rules, and at most two compensatory weekly offs per day.</p>
-        <details className="border rounded-md p-3"><summary className="cursor-pointer font-medium text-sm">Technical options (exceptional plans)</summary>
+        {plan.planning_mode!=="operations"&&<details className="border rounded-md p-3"><summary className="cursor-pointer font-medium text-sm">Technical options (exceptional plans)</summary>
           <div className="space-y-2 mt-3"><Button variant="outline" size="sm" onClick={()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([JSON.stringify(plan,null,2)],{type:"application/json"}));a.href=url;a.download="schedule-plan.json";a.click();URL.revokeObjectURL(url);}}>Export plan JSON</Button>
             <Button variant="outline" size="sm" className="ml-2" onClick={()=>setTechnical(JSON.stringify(plan,null,2))}>Load JSON into editor</Button>
             <label className="block text-xs">Import file<input className="block" type="file" accept=".json,application/json" onChange={async e=>{const f=e.target.files?.[0];if(f){if(f.size>1800000){toast.error("Plan too large");return;}setTechnical(await f.text());}}}/></label>
             <textarea aria-label="Technical plan JSON" className="w-full border rounded p-2 font-mono text-xs min-h-48" value={technical} onChange={e=>setTechnical(e.target.value)} spellCheck={false}/><Button size="sm" variant="outline" disabled={!!busy||!technical.trim()} onClick={applyTechnical}>Validate and apply JSON</Button></div>
-        </details>
-        <label className="flex gap-2 items-start text-sm"><input type="checkbox" className="mt-1" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>I have reviewed the calendar, staff eligibility, class groups, period ranges and residential activities.</label>
+        </details>}
+        <label className="flex gap-2 items-start text-sm"><input type="checkbox" className="mt-1" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>{plan.planning_mode==="operations"?"I have reviewed the fixed regular timetable and weekly duty requirements.":"I have reviewed staff eligibility, class groups, period ranges and residential activities."}</label>
         <Button disabled={!reviewed||issues.length>0||!!busy||!active} onClick={run}><Wand2 className="h-4 w-4 mr-1"/>Generate verified draft</Button>
       </>}
-      <div className="flex justify-between pt-3 border-t"><Button variant="outline" disabled={!!busy} onClick={()=>setStep(n=>n-1)}><ChevronLeft className="h-4 w-4"/>Back</Button>{step<4&&<Button disabled={!!busy} onClick={()=>setStep(n=>n+1)}>Continue<ChevronRight className="h-4 w-4"/></Button>}</div>
+      <div className="flex justify-between pt-3 border-t"><Button variant="outline" disabled={!!busy} onClick={()=>setStep(n=>plan.planning_mode==="operations"?0:n-1)}><ChevronLeft className="h-4 w-4"/>Back</Button>{step<4&&<Button disabled={!!busy} onClick={()=>setStep(n=>n+1)}>Continue<ChevronRight className="h-4 w-4"/></Button>}</div>
     </Card>}
     {step===5&&review&&<div className="space-y-4"><Card className="p-5 space-y-3">
-      <div className="flex flex-wrap justify-between items-center gap-2"><div><h2 className="font-semibold text-lg flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-emerald-600"/>{review.status==="published"?"Published schedule":review.status==="archived"?"Archived schedule":"Verified draft"}</h2><p className="text-sm text-muted-foreground">{review.start} – {review.end} · {review.result.status.toLowerCase()}</p></div><ScheduleDownload result={review.result} start={review.start} end={review.end} status={review.status} yearLabel={active?.year_label}/></div>
+      <div className="flex flex-wrap justify-between items-center gap-2"><div><h2 className="font-semibold text-lg flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-emerald-600"/>{review.status==="published"?"Published schedule":review.status==="archived"?"Archived schedule":"Verified draft"}</h2><p className="text-sm text-muted-foreground">{review.result.schedule_kind==="routine"?"Regular Monday–Saturday timetable":review.start+" – "+review.end} · {review.result.status.toLowerCase()}</p></div><ScheduleDownload result={review.result} start={review.start} end={review.end} status={review.status} yearLabel={active?.year_label}/></div>
       <div className="flex flex-wrap gap-5 text-sm"><span><strong>{review.result.assignments.length}</strong> assignments</span><span><strong>{review.result.weekly_off.length}</strong> weekly offs</span><span><strong>{review.result.assignments.filter(a=>a.kind==="class").reduce((n,a)=>n+a.period_count,0)}</strong> teaching periods</span></div>
       {dirty&&<p className="text-sm text-destructive">The setup has changed. This report is the last saved result; regenerate before publishing changes.</p>}
-      <div className="flex gap-2 flex-wrap"><Button variant="outline" disabled={!!busy} onClick={()=>setStep(4)}>Review / regenerate</Button><Button variant="outline" disabled={!!busy} onClick={()=>setStep(0)}>Choose another week</Button></div>
-      {review.status==="draft"&&<><label className="flex gap-2 text-sm items-start"><input type="checkbox" className="mt-1" disabled={dirty||!!busy} checked={approvePublish} onChange={e=>setApprovePublish(e.target.checked)}/>Approve this entire dated schedule as the active published version. Previous versions are retained.</label><Button disabled={dirty||!approvePublish||!!busy} onClick={doPublish}>Publish selected draft</Button></>}
-    </Card><ScheduleReport result={review.result} onLock={review.status==="draft"&&!busy?lock:undefined} onLockOff={review.status==="draft"&&!busy?lockOff:undefined}/>
+      <div className="flex gap-2 flex-wrap">{plan?.planning_mode!=="operations"&&<Button variant="outline" disabled={!!busy} onClick={()=>setStep(4)}>Review / regenerate</Button>}<Button variant="outline" disabled={!!busy} onClick={()=>setStep(0)}>Back to schedule management</Button></div>
+      {review.status==="draft"&&<><label className="flex gap-2 text-sm items-start"><input type="checkbox" className="mt-1" disabled={dirty||!!busy} checked={approvePublish} onChange={e=>setApprovePublish(e.target.checked)}/>{review.result.schedule_kind==="routine"?"Approve this regular timetable. Generate weekly duties separately afterward.":"Approve this dated schedule, including duties and any substitutions. The regular timetable remains unchanged."} Previous versions are retained.</label><Button disabled={dirty||!approvePublish||!!busy} onClick={doPublish}>Publish selected draft</Button></>}
+    </Card><ScheduleReport result={review.result} onLock={review.status==="draft"&&!busy&&plan?.planning_mode!=="operations"?lock:undefined} onLockOff={review.status==="draft"&&!busy&&plan?.planning_mode!=="operations"?lockOff:undefined}/>
       <h2 className="font-semibold">Workload & reports</h2><ScheduleWorkload result={review.result}/></div>}
   </div>;
 }

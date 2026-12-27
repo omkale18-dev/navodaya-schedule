@@ -6,7 +6,7 @@ import { Download } from "lucide-react";
 import { downloadBlob } from "@/lib/exporter";
 import { toast } from "sonner";
 import { ScheduleGrids } from "./ScheduleGrids";
-import { workloadBuckets, workloadKinds, workloadRows, teacherName, designation, type WorkloadScope } from "@/lib/schedule-views";
+import { workloadBuckets, workloadKinds, workloadRows, teacherName, designation, scheduleDayLabel, type WorkloadScope } from "@/lib/schedule-views";
 
 type Filter = "all" | Kind | "weekly_off";
 const kinds: Filter[] = ["all", "class", "remedial", "evening", "mod", "holiday_duty", "weekly_off"];
@@ -39,7 +39,7 @@ function AssignmentDetails({ result, onLock, onLockOff }: ReportProps) {
     <div className="flex flex-wrap gap-3">
       <label className="text-xs space-y-1">Date
         <select className={selectClass + " block"} value={date} onChange={e => setDate(e.target.value)}>
-          <option value="">All dates</option>{allDays.map(d => <option key={d}>{d}</option>)}
+          <option value="">All days</option>{allDays.map(d => <option key={d} value={d}>{scheduleDayLabel(result,d)}</option>)}
         </select>
       </label>
       <label className="text-xs space-y-1">Teacher
@@ -58,12 +58,12 @@ function AssignmentDetails({ result, onLock, onLockOff }: ReportProps) {
         <thead className="bg-muted text-xs"><tr>{["Date","Time","Activity","Class / group","Subject","Teacher", ...(onLock ? ["Edit"] : [])].map(h => <th key={h} className="p-3">{h}</th>)}</tr></thead>
         <tbody>
           {filtered.slice(0, limit).map((a, i) => <tr key={a.activity+":"+a.date+":"+a.start+":"+a.teacher+":"+i} className="border-t">
-            <td className="p-3 whitespace-nowrap">{a.date}</td>
+            <td className="p-3 whitespace-nowrap">{scheduleDayLabel(result,a.date)}</td>
             <td className="p-3 whitespace-nowrap">{a.kind === "mod" ? "Daily duty" : clock(a.start)+"–"+clock(a.end)}</td>
             <td className="p-3">{result.activity_labels?.[a.activity] ?? (a.kind === "holiday_duty" ? a.activity.replace("holiday:", "") : kindLabels[a.kind])}</td>
             <td className="p-3">{a.groups.map(g => groups[g] ?? g).join(", ") || "—"}</td>
             <td className="p-3">{a.subject ? subjects[a.subject] ?? a.subject : a.mode === "supervise" && a.kind === "remedial" ? "Supervised study" : "—"}</td>
-            <td className="p-3">{labels[a.teacher] ?? a.teacher}</td>
+            <td className="p-3">{labels[a.teacher] ?? a.teacher}{a.replaced_teacher&&<div className="text-xs text-muted-foreground">Cover for {labels[a.replaced_teacher]??a.replaced_teacher}</div>}</td>
             {onLock && <td className="p-3"><Button size="sm" variant="outline" onClick={() => onLock(a)}>Lock</Button></td>}
           </tr>)}
           {!filtered.length && <tr><td className="p-6 text-muted-foreground text-center" colSpan={onLock ? 7 : 6}>No matching assignments</td></tr>}
@@ -91,10 +91,10 @@ export function ScheduleWorkload({ result }: { result: SolveResult }) {
   const rows=allRows.filter(row=>teacherName(result,row.id).toLowerCase().includes(search.toLowerCase()));
   const labels=["Class periods","Remedial sessions","Evening sessions","MOD duties","Holiday duties","Weekly offs"];
   return <div className="space-y-3"><Card className="p-4 space-y-3">
-      <div className="flex items-center flex-wrap gap-2">{(["horizon","week","month"] as const).map(k=><Button size="sm" key={k} variant={scope===k?"default":"outline"} onClick={()=>{setScope(k);setBucket("");}}>{k==="horizon"?"Planning horizon":k==="week"?"Weekly":"Monthly"}</Button>)}
+      <div className="flex items-center flex-wrap gap-2">{(["horizon","week","month"] as const).filter(k=>result.schedule_kind!=="routine"||k==="horizon").map(k=><Button size="sm" key={k} variant={scope===k?"default":"outline"} onClick={()=>{setScope(k);setBucket("");}}>{k==="horizon"?(result.schedule_kind==="routine"?"Regular week":"Planning horizon"):k==="week"?"Weekly":"Monthly"}</Button>)}
       {scope!=="horizon"&&<select aria-label="Workload reporting period" className="h-9 rounded border bg-background px-2 text-sm" value={selected} onChange={e=>setBucket(e.target.value)}>{buckets.map(b=><option value={b.id} key={b.id}>{b.label}</option>)}</select>}
       <input className="h-9 rounded border bg-background px-2 text-sm ml-auto" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search teacher" aria-label="Search teacher workload"/></div>
-      <p className="text-xs text-muted-foreground">Counts cover only the dates in this saved version. Class periods count combined lessons once per teacher; other activities count sessions or duties, not equivalent teaching periods.</p>
+      <p className="text-xs text-muted-foreground">{result.schedule_kind==="routine"?"Counts describe one repeating teaching week, not actual dated attendance.":"Counts cover only the dates in this saved version."} Class periods count combined lessons once per teacher; other activities count sessions or duties, not equivalent teaching periods.</p>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">{workloadKinds.map((k,i)=><div key={k} className="border rounded-md p-3"><div className="text-lg tabular-nums font-semibold">{allRows.reduce((n,row)=>n+row.counts[k],0)}</div><div className="text-xs text-muted-foreground">{labels[i]}</div></div>)}</div>
     </Card>
     <Card className="overflow-x-auto p-0"><table className="w-full text-left text-sm"><thead className="bg-muted"><tr>{["Teacher",...labels].map(h=><th key={h} className="p-3">{h}</th>)}</tr></thead>
@@ -109,9 +109,9 @@ export function ScheduleDownload({ result, start, end, status, yearLabel }: { re
     setBusy(true);
     try {
       const {buildScheduleWorkbook}=await import("@/lib/schedule-export");
-      const workbook=buildScheduleWorkbook(result,{start,end,status,yearLabel});
+      const workbook=buildScheduleWorkbook(result,{start,end,status,yearLabel,recurring:result.schedule_kind==="routine"});
       const bytes=await workbook.xlsx.writeBuffer();
-      downloadBlob(new Blob([new Uint8Array(bytes)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),`JNV-${status}-${start}-${end}.xlsx`);
+      downloadBlob(new Blob([new Uint8Array(bytes)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),result.schedule_kind==="routine"?`JNV-regular-timetable-${status}.xlsx`:`JNV-${status}-${start}-${end}.xlsx`);
       toast.success("Workbook downloaded");
     }catch(e){toast.error(e instanceof Error?e.message:"Export failed");}
     finally{setBusy(false);}

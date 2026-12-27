@@ -131,7 +131,7 @@ def build(snapshot):
         if c in candidates:
             return
         require(len(candidates) < 200_000, "Planning input exceeds candidate limit; reduce horizon or restrict activity windows")
-        i = model.var(f"{aid}/{tid}/{d}/{start}")
+        i = model.var(f"{aid}/{tid}/{d}/{start}", cost=10000 if a.get("preferred_teacher") and tid != a["preferred_teacher"] else 0)
         candidates[c] = i
         by_activity[aid].append(i)
         teacher_dates[tid, d].append(i)
@@ -196,6 +196,9 @@ def build(snapshot):
             if supervision_gender and supervision_gender != t.get("gender"):
                 continue
             eligible.append(tid)
+        if a.get("preferred_teacher") is not None:
+            require(snapshot.get("planning_mode") == "operations" and a["preferred_teacher"] in teachers,
+                    f"Invalid routine teacher: {aid}")
         allowed_dates = sorted(set(a.get("dates", lesson_dates)))
         require(set(allowed_dates) <= calendar.keys(), f"Unknown calendar date: {aid}")
         if kind == "class":
@@ -210,6 +213,11 @@ def build(snapshot):
             possible = sorted(common)
             windows = [tuple(possible[j:j+length]) for j in range(len(possible)-length+1)
                        if all(x[1] == y[0] for x, y in zip(possible[j:j+length], possible[j+1:j+length]))]
+            if snapshot.get("planning_mode") == "operations":
+                fixed = [interval(w) for w in a.get("windows", [])]
+                require(len(fixed) == 1, f"Operational class requires one fixed time: {aid}")
+                windows = [w for w in windows if (w[0][0],w[-1][1]) == fixed[0]]
+                require(len(windows) == 1, f"Fixed class time does not fit bell grid: {aid}")
         elif kind == "mod":
             windows = [((0, 1440),)]
         else:

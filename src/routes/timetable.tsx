@@ -47,16 +47,18 @@ function TimetablePage() {
   const [classId, setClassId] = useState(classes[0]?.id ?? "");
   const [teacherId, setTeacherId] = useState(teachers[0]?.id ?? "");
   const [day, setDay] = useState<string>(DAYS[0]);
+  const [showRegular,setShowRegular]=useState(true);
 
   if (activeYear && published.isPending) return <div className="p-8">Loading published schedule…</div>;
   if (published.isError) return <div className="p-8 text-destructive">Published schedule could not be loaded. Retry after checking the connection and migration.</div>;
   if (published.data) {
-    const v = published.data;
+    const v = showRegular&&published.data.routine?published.data.routine:published.data;
     return <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-4">
       <div className="flex flex-wrap justify-between gap-3 items-center"><div><h1 className="text-3xl font-semibold tracking-tight">Published timetable</h1>
-        <p className="text-muted-foreground">{v.horizon_start} – {v.horizon_end} · {activeYear?.year_label}</p></div>
+        <p className="text-muted-foreground">{v.result.schedule_kind==="routine"?"Recurring Monday–Saturday":v.horizon_start+" – "+v.horizon_end} · {activeYear?.year_label}</p></div>
         <ScheduleDownload result={v.result} start={v.horizon_start} end={v.horizon_end} status="published" yearLabel={activeYear?.year_label}/></div>
-      <ScheduleReport result={v.result}/>
+      {published.data.routine&&<div className="flex gap-2 text-sm"><button className={"border rounded px-3 py-2 "+(showRegular?"bg-primary text-primary-foreground":"")} onClick={()=>setShowRegular(true)}>Regular timetable</button><button className={"border rounded px-3 py-2 "+(!showRegular?"bg-primary text-primary-foreground":"")} onClick={()=>setShowRegular(false)}>Latest week & substitutions</button></div>}
+      <ScheduleReport key={v.id} result={v.result}/>
     </div>;
   }
   if (!activeYear || slots.length === 0) {

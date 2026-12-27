@@ -18,9 +18,10 @@ export type Group = { id: string; class_id: string; band: string; gender?: "male
 export type Activity = { id: string; kind: Kind; dates: string[]; min_count: number; max_count: number;
   target_count?: number; subject?: string; groups?: string[]; eligible_teachers?: string[];
   mode?: "teach" | "supervise"; gender?: "male" | "female"; windows?: number[][]; block_periods?: number;
-  priority?: number; label?: string };
+  priority?: number; label?: string; preferred_teacher?: string };
 export type Lock = { activity: string; teacher: string; date: string; start: number };
 export type Plan = {
+  planning_mode?: "routine" | "operations"; routine_id?: string;
   teachers: PlanTeacher[]; subjects: { id: string; name: string; demanding?: boolean }[];
   groups: Group[];
   calendar: { id: string; teaching?: boolean; holiday_duty?: boolean; holiday_team_size?: number; require_mod?: boolean; require_remedial?: boolean }[];
@@ -32,7 +33,7 @@ export type Plan = {
   locked_weekly_off?: { teacher: string; duty_date: string; date: string }[];
 };
 export type Assignment = Lock & { kind: Kind; end: number; period_count: number; groups: string[];
-  subject: string | null; mode?: "teach" | "supervise" };
+  subject: string | null; mode?: "teach" | "supervise"; replaced_teacher?: string };
 // Public historical display fields only: no private leave, locks or eligibility.
 export type ReportMetadata = {
   calendar: { id: string; teaching?: boolean; holiday_duty?: boolean }[];
@@ -43,6 +44,7 @@ export type ReportMetadata = {
 };
 export type SolveResult = {
   status: "OPTIMAL" | "FEASIBLE" | string;
+  schedule_kind?: "routine" | "operations";
   message?: string;
   diagnostics?: string[];
   assignments: Assignment[];
@@ -56,6 +58,7 @@ export type SolveResult = {
 };
 export type PublishedSchedule = {
   id: string; horizon_start: string; horizon_end: string; published_at: string; result: SolveResult;
+  routine?: {id:string; horizon_start:string; horizon_end:string; result:SolveResult};
 };
 export type Draft = { id: string; status: "draft" | "published" | "archived"; horizon_start: string;
   horizon_end: string; created_at: string; snapshot: Plan; result: SolveResult };
@@ -253,6 +256,8 @@ function uniqueIds(rows: { id: string }[], label: string, max: number) {
 export function validatePlan(raw: unknown, master: Master): Plan {
   must(raw && typeof raw === "object", "Planning JSON must be an object");
   const p = structuredClone(raw) as Plan;
+  must(p.planning_mode === undefined || ["routine","operations"].includes(p.planning_mode), "Invalid planning mode");
+  const routine = p.planning_mode === "routine";
   const teacherIds = uniqueIds(p.teachers, "teacher", 150);
   const subjectIds = uniqueIds(p.subjects, "subject", 150);
   const groupIds = uniqueIds(p.groups, "group", 200);
@@ -269,6 +274,7 @@ export function validatePlan(raw: unknown, master: Master): Plan {
     must(Array.isArray(t.subjects) && t.subjects.every(s => subjectIds.has(s)), "Invalid teacher subject list");
     must(Array.isArray(t.roles) && t.roles.every(k => kinds.has(k)), "Invalid teacher role list");
     must(t.unavailable_dates === undefined || (Array.isArray(t.unavailable_dates) && t.unavailable_dates.every(d=>dates.has(d))), "Invalid unavailable dates");
+    if (routine) t.unavailable_dates = [];
     must(t.gender === undefined || ["male", "female"].includes(t.gender), "Invalid teacher gender");
   }
   for (const s of p.subjects) {
@@ -287,6 +293,12 @@ export function validatePlan(raw: unknown, master: Master): Plan {
   const sorted = [...dates].sort();
   must((Date.parse(sorted.at(-1)!) - Date.parse(sorted[0])) / 86400000 <= 31, "Planning horizon exceeds 32 days");
   must(p.calendar.some(d => d.teaching), "Include teaching days");
+  if (routine) {
+    must(p.calendar.length===6 && sorted.every((d,i)=>d===addDays(sorted[0],i)) && new Date(sorted[0]).getUTCDay()===1 &&
+      p.calendar.every(d=>d.teaching&&!d.require_mod&&!d.holiday_duty) &&
+      p.activities.every(a=>!["mod","holiday_duty"].includes(a.kind)) && !p.locked_weekly_off?.length,
+      "Routine must contain six teaching days only; plan duties separately.");
+  }
   must(p.choice_sets === undefined || (Array.isArray(p.choice_sets) && p.choice_sets.every(c=>c&&typeof c.id==="string"&&Array.isArray(c.activities)&&c.activities.every(id=>typeof id==="string")&&Number.isInteger(c.count)&&c.count>=1)), "Invalid session choices");
   must(p.locked === undefined || (Array.isArray(p.locked)&&p.locked.every(l=>l&&typeof l.activity==="string"&&teacherIds.has(l.teacher)&&dates.has(l.date)&&Number.isInteger(l.start))), "Invalid assignment locks");
   must(p.locked_weekly_off === undefined || (Array.isArray(p.locked_weekly_off)&&p.locked_weekly_off.every(l=>l&&teacherIds.has(l.teacher)&&dates.has(l.date)&&dates.has(l.duty_date))), "Invalid weekly-off locks");
@@ -297,6 +309,7 @@ export function validatePlan(raw: unknown, master: Master): Plan {
     must(kinds.has(a.kind) && Array.isArray(a.dates) && a.dates.length && a.dates.every(d => dates.has(d)), "Invalid activity: " + a.id);
     must(!a.subject || subjectIds.has(a.subject), "Unknown activity subject: " + a.id);
     must(!a.groups || (Array.isArray(a.groups) && a.groups.every(g => groupIds.has(g))), "Unknown activity group: " + a.id);
+    must(!a.preferred_teacher || (p.planning_mode==="operations" && teacherIds.has(a.preferred_teacher)), "Invalid preferred teacher");
     must(!a.eligible_teachers || (Array.isArray(a.eligible_teachers) && a.eligible_teachers.every(t => teacherIds.has(t))), "Unknown eligible teacher: " + a.id);
     if (a.kind === "evening" || a.kind === "holiday_duty") {
       must(a.gender === "male" || a.gender === "female", "Specify gender eligibility: " + a.id);
@@ -322,7 +335,7 @@ export function validatePlan(raw: unknown, master: Master): Plan {
     }
   }
   for (const d of p.calendar.filter(d => d.teaching)) {
-    must(d.require_mod === true && p.activities.some(a => a.kind === "mod" && a.dates.includes(d.id)), "MOD coverage required: " + d.id);
+    if (!routine) must(d.require_mod === true && p.activities.some(a => a.kind === "mod" && a.dates.includes(d.id)), "MOD coverage required: " + d.id);
     for (const g of p.groups) {
       must(p.activities.some(a => a.kind === "evening" && a.dates.length === 1 && a.dates[0] === d.id && a.groups?.includes(g.id) && a.min_count > 0),
         "Missing evening study for " + g.label + " on " + d.id);
