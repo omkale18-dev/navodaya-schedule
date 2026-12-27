@@ -299,7 +299,7 @@ export function validatePlan(raw: unknown, master: Master): Plan {
   const routine = p.planning_mode === "routine";
   if(routine) {
     must(p.policy?.educational_quality===true,"Prepare a fresh regular timetable using the revised educational rules.");
-    must(p.policy.demanding_mode==="consecutive","Use the approved three-consecutive-demanding-period rule.");
+    must(p.policy?.demanding_mode==="consecutive","Use the approved three-consecutive-demanding-period rule.");
   }
   const teacherIds = uniqueIds(p.teachers, "teacher", 150);
   const subjectIds = uniqueIds(p.subjects, "subject", 150);
