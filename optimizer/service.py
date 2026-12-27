@@ -14,6 +14,7 @@ from .planner import solve
 MAX_REQUEST_BYTES = 2_000_000
 MAX_CONCURRENT = 1
 MAX_SOLVE_SECONDS = 45
+MAX_ROUTINE_SOLVE_SECONDS = 180
 
 
 def handler_for(secret):
@@ -65,10 +66,11 @@ def handler_for(secret):
                 payload = json.loads(self.rfile.read(size))
                 if not isinstance(payload, dict) or not isinstance(payload.get("snapshot"), dict):
                     raise ValueError("Invalid scheduling snapshot")
-                seconds = payload.get("seconds", 30)
-                if type(seconds) is not int or not 1 <= seconds <= MAX_SOLVE_SECONDS:
-                    raise ValueError("Invalid solve time")
                 snapshot = payload["snapshot"]
+                max_seconds = MAX_ROUTINE_SOLVE_SECONDS if snapshot.get("planning_mode") == "routine" else MAX_SOLVE_SECONDS
+                seconds = payload.get("seconds", 30)
+                if type(seconds) is not int or not 1 <= seconds <= max_seconds:
+                    raise ValueError("Invalid solve time")
                 for key, limit in (("calendar", 32), ("teachers", 150), ("groups", 200),
                                    ("subjects", 150), ("activities", 2000)):
                     if not isinstance(snapshot.get(key), list) or len(snapshot[key]) > limit:

@@ -68,7 +68,7 @@ function GeneratePage() {
   }
   async function run() {
     if(!active||!reviewed||!plan||issues.length)return;
-    setBusy("Solving the complete schedule…");setFailure("");setApprovePublish(false);
+    setBusy(plan.planning_mode==="routine"?"Generating the regular timetable. Please keep this page open; this can take about three minutes plus verification.":"Solving the complete schedule…");setFailure("");setApprovePublish(false);
     try {
       const out=await generate({data:{year:active.id,planText:JSON.stringify(plan),revision,publishedId,reviewed}});
       if(!out.id){setFailure(out.message);return;}

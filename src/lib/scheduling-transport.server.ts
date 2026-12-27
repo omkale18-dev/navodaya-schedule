@@ -17,10 +17,15 @@ export async function requestSolve(plan: Plan): Promise<SolveResult> {
   url.hash = "";
   // Remove display labels and send only identifiers and planning fields.
   const snapshot: Plan = { ...plan, groups: plan.groups.map(({ label: _label, ...group }) => group) };
+  // The school-wide recurring pattern is the expensive solve. Dated
+  // operations keep their fixed lesson placements and shorter search budget.
+  const routine = plan.planning_mode === "routine";
+  const seconds = routine ? 180 : 45;
+  const timeoutMs = routine ? 210_000 : 55_000;
   const response = await fetch(url.toString(), {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(55_000),
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ snapshot, seconds: 45 }),
+    body: JSON.stringify({ snapshot, seconds }),
   });
   if (!response.ok) {
     if ([400, 413, 422, 503].includes(response.status)) {

@@ -44,3 +44,21 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as exc:
             self.request(TOKEN, {"snapshot":{}, "seconds":999})
         self.assertEqual(exc.exception.code,422)
+
+    def test_extended_solve_budget_only_for_routine(self):
+        snapshot = fixture()
+        snapshot["planning_mode"] = "routine"
+        with patch("optimizer.service.solve", return_value={"status": "UNKNOWN"}) as solve:
+            self.assertEqual(self.request(TOKEN, {"snapshot": snapshot, "seconds": 180})["status"], "UNKNOWN")
+            solve.assert_called_once_with(snapshot, 180)
+            for seconds in (181, 0, True):
+                with self.subTest(seconds=seconds):
+                    with self.assertRaises(HTTPError) as exc:
+                        self.request(TOKEN, {"snapshot": snapshot, "seconds": seconds})
+                    self.assertEqual(exc.exception.code, 422)
+            for mode in ("operations", None):
+                snapshot["planning_mode"] = mode
+                with self.assertRaises(HTTPError) as exc:
+                    self.request(TOKEN, {"snapshot": snapshot, "seconds": 46})
+                self.assertEqual(exc.exception.code, 422)
+            self.assertEqual(solve.call_count, 1)

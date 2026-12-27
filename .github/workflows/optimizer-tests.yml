@@ -74,6 +74,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - run: node --experimental-strip-types scripts/test-schedule-transport.mjs
       - run: node --experimental-strip-types scripts/test-schedule-plan.mjs
       - run: node --experimental-strip-types scripts/test-schedule-editor.mjs
       - run: node --experimental-strip-types scripts/test-schedule-historical-import.mjs
