@@ -6,7 +6,7 @@ import { Download } from "lucide-react";
 import { downloadBlob } from "@/lib/exporter";
 import { toast } from "sonner";
 import { ScheduleGrids } from "./ScheduleGrids";
-import { workloadBuckets, workloadKinds, workloadRows, teacherName, designation, scheduleDayLabel, type WorkloadScope } from "@/lib/schedule-views";
+import { workloadBuckets, workloadKinds, workloadRows, teacherName, designation, scheduleDayLabel, groupDescription, subjectName, type WorkloadScope } from "@/lib/schedule-views";
 
 type Filter = "all" | Kind | "weekly_off";
 const kinds: Filter[] = ["all", "class", "remedial", "evening", "mod", "holiday_duty", "weekly_off"];
@@ -23,7 +23,6 @@ function AssignmentDetails({ result, onLock, onLockOff }: ReportProps) {
   const [group, setGroup] = useState("");
   const labels = result.teacher_labels ?? {};
   const groups = result.group_labels ?? {};
-  const subjects = result.subject_labels ?? {};
   const allDays = [...new Set([...result.assignments.map(a => a.date), ...result.weekly_off.map(o => o.date)])].sort();
   const filtered = useMemo(() => result.assignments.filter(a =>
     (kind === "all" || a.kind === kind) && (!teacher || a.teacher === teacher) &&
@@ -61,8 +60,8 @@ function AssignmentDetails({ result, onLock, onLockOff }: ReportProps) {
             <td className="p-3 whitespace-nowrap">{scheduleDayLabel(result,a.date)}</td>
             <td className="p-3 whitespace-nowrap">{a.kind === "mod" ? "Daily duty" : clock(a.start)+"–"+clock(a.end)}</td>
             <td className="p-3">{result.activity_labels?.[a.activity] ?? (a.kind === "holiday_duty" ? a.activity.replace("holiday:", "") : kindLabels[a.kind])}</td>
-            <td className="p-3">{a.groups.map(g => groups[g] ?? g).join(", ") || "—"}</td>
-            <td className="p-3">{a.subject ? subjects[a.subject] ?? a.subject : a.mode === "supervise" && a.kind === "remedial" ? "Supervised study" : "—"}</td>
+            <td className="p-3">{groupDescription(result,a.groups) || "—"}</td>
+            <td className="p-3">{subjectName(result,a) || "—"}</td>
             <td className="p-3">{labels[a.teacher] ?? a.teacher}{a.replaced_teacher&&<div className="text-xs text-muted-foreground">Cover for {labels[a.replaced_teacher]??a.replaced_teacher}</div>}</td>
             {onLock && <td className="p-3"><Button size="sm" variant="outline" onClick={() => onLock(a)}>Lock</Button></td>}
           </tr>)}
@@ -94,13 +93,13 @@ export function ScheduleWorkload({ result }: { result: SolveResult }) {
       <div className="flex items-center flex-wrap gap-2">{(["horizon","week","month"] as const).filter(k=>result.schedule_kind!=="routine"||k==="horizon").map(k=><Button size="sm" key={k} variant={scope===k?"default":"outline"} onClick={()=>{setScope(k);setBucket("");}}>{k==="horizon"?(result.schedule_kind==="routine"?"Regular week":"Planning horizon"):k==="week"?"Weekly":"Monthly"}</Button>)}
       {scope!=="horizon"&&<select aria-label="Workload reporting period" className="h-9 rounded border bg-background px-2 text-sm" value={selected} onChange={e=>setBucket(e.target.value)}>{buckets.map(b=><option value={b.id} key={b.id}>{b.label}</option>)}</select>}
       <input className="h-9 rounded border bg-background px-2 text-sm ml-auto" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search teacher" aria-label="Search teacher workload"/></div>
-      <p className="text-xs text-muted-foreground">{result.schedule_kind==="routine"?"Counts describe one repeating teaching week, not actual dated attendance.":"Counts cover only the dates in this saved version."} Class periods count combined lessons once per teacher; other activities count sessions or duties, not equivalent teaching periods.</p>
+      <p className="text-xs text-muted-foreground">{result.schedule_kind==="routine"?"Counts describe one repeating teaching week, not actual dated attendance.":"Counts cover only the dates in this saved version."} Class periods count combined lessons once per teacher; other activities count sessions or duties, not equivalent teaching periods. Assigned minutes combine actual activity durations (excluding all-day MOD designation); peak daily minutes highlights heavy days.</p>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">{workloadKinds.map((k,i)=><div key={k} className="border rounded-md p-3"><div className="text-lg tabular-nums font-semibold">{allRows.reduce((n,row)=>n+row.counts[k],0)}</div><div className="text-xs text-muted-foreground">{labels[i]}</div></div>)}</div>
     </Card>
-    <Card className="overflow-x-auto p-0"><table className="w-full text-left text-sm"><thead className="bg-muted"><tr>{["Teacher",...labels].map(h=><th key={h} className="p-3">{h}</th>)}</tr></thead>
+    <Card className="overflow-x-auto p-0"><table className="w-full text-left text-sm"><thead className="bg-muted"><tr>{["Teacher",...labels,"Assigned minutes","Peak daily minutes"].map(h=><th key={h} className="p-3">{h}</th>)}</tr></thead>
       <tbody>{rows.map(row=><tr key={row.id} className="border-t"><td className="p-3"><div className="font-medium">{teacherName(result,row.id)}</div>{designation(result,row.id)&&<div className="text-xs text-muted-foreground">{designation(result,row.id)}</div>}</td>
-        {workloadKinds.map(k=><td key={k} className="p-3 tabular-nums">{row.counts[k]}</td>)}</tr>)}
-        {!rows.length&&<tr><td colSpan={7} className="p-3 text-center text-muted-foreground">No matching teachers.</td></tr>}</tbody>
+        {workloadKinds.map(k=><td key={k} className="p-3 tabular-nums">{row.counts[k]}</td>)}<td className="p-3 tabular-nums">{row.assignedMinutes}</td><td className="p-3 tabular-nums">{row.peakDailyMinutes}</td></tr>)}
+        {!rows.length&&<tr><td colSpan={9} className="p-3 text-center text-muted-foreground">No matching teachers.</td></tr>}</tbody>
     </table></Card></div>;
 }
 export function ScheduleDownload({ result, start, end, status, yearLabel }: { result: SolveResult; start: string; end: string; status: string; yearLabel?: string }) {

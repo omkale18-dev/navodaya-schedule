@@ -9,10 +9,12 @@ from datetime import date, timedelta
 import re
 
 from .model import Model
+from .quality import add_quality, audit_quality
 
 NON_DEMANDING = {
     "computer", "computer science", "comp", "supw", "art", "music", "pe", "pr",
-    "physical education", "health check", "healthcare", "health care",
+    "physical education", "health check", "healthcare", "health care", "skill it", "handicraft", "we",
+    "work education", "yoga", "library", "counseling", "counselling",
 }
 KINDS = {"class", "remedial", "evening", "mod", "holiday_duty"}
 DEFAULT_PERIODS = {
@@ -99,7 +101,8 @@ def build(snapshot):
     difficult_limit = integer(policy.get("max_demanding", 3), "demanding subject maximum", 1, 3)
     off_limit = integer(policy.get("max_weekly_off_daily", 2), "weekly off maximum", 1, 2)
     difficult_mode = policy.get("demanding_mode", "distinct")
-    require(difficult_mode in {"distinct", "periods"}, "Invalid demanding_mode")
+    require(difficult_mode in {"distinct", "periods", "consecutive"}, "Invalid demanding_mode")
+    require(difficult_mode != "consecutive" or policy.get("educational_quality"), "Consecutive demanding mode requires educational checks")
     require(policy.get("demanding_scope", "class") in {"class", "group"}, "Invalid demanding_scope")
     active = {tid for tid, t in teachers.items() if t.get("active", True)}
     for tid, t in teachers.items():
@@ -131,7 +134,14 @@ def build(snapshot):
         if c in candidates:
             return
         require(len(candidates) < 200_000, "Planning input exceeds candidate limit; reduce horizon or restrict activity windows")
-        i = model.var(f"{aid}/{tid}/{d}/{start}", cost=10000 if a.get("preferred_teacher") and tid != a["preferred_teacher"] else 0)
+        cost = 10000 if a.get("preferred_teacher") and tid != a["preferred_teacher"] else 0
+        if policy.get("educational_quality") and "grade_preferred" in a and tid not in a["grade_preferred"]:
+            cost += 80 if kind=="class" else 8
+        if policy.get("educational_quality") and kind=="remedial" and a.get("mode")=="supervise":
+            qualifications=[subjects[s] for s in teachers[tid].get("subjects",[]) if s in subjects]
+            if qualifications and all(s.get("demanding",demanding(s["name"])) for s in qualifications):
+                cost += 4  # prefer available non-demanding specialists for study supervision
+        i = model.var(f"{aid}/{tid}/{d}/{start}", cost=cost)
         candidates[c] = i
         by_activity[aid].append(i)
         teacher_dates[tid, d].append(i)
@@ -151,9 +161,10 @@ def build(snapshot):
                 teacher_main_periods[tid, d].append((p, i))
                 for gid in a["groups"]:
                     main_cells[gid, d, p].append(i)
-                    subject_day_units[gid, d, a["subject"]][i] = len(block)
-                    subj = subjects[a["subject"]]
-                    if subj.get("demanding", demanding(subj["name"])):
+                    sid = a.get("subject")
+                    subject_day_units[gid, d, sid][i] = len(block)
+                    subj = subjects.get(sid)
+                    if subj and subj.get("demanding", demanding(subj["name"])):
                         scope = groups[gid]["class_id"] if policy.get("demanding_scope", "class") == "class" else gid
                         demanding_on_day[scope, d][a["subject"]].add(i)
         if kind == "holiday_duty":
@@ -169,12 +180,12 @@ def build(snapshot):
         require(subj is None or subj in subjects, f"Unknown subject: {aid}")
         mode = a.get("mode", "teach" if kind == "class" else "supervise")
         require(mode in {"teach", "supervise"}, f"Unknown mode: {aid}")
-        require(kind != "class" or mode == "teach", f"Class must be taught: {aid}")
+        require(kind != "class" or mode == "teach" or (policy.get("educational_quality") and mode=="supervise" and subj is None), f"Class must be taught or approved supervised study: {aid}")
         require(mode != "teach" or subj in subjects, f"Teaching requires a subject: {aid}")
         if kind == "remedial" and mode == "teach":
             require(subjects[subj].get("demanding", demanding(subjects[subj]["name"])),
                     f"Non-demanding remedial activity must use supervision mode: {aid}")
-        ids = a.get("eligible_teachers", list(active))
+        ids = a.get("eligible_teachers", a.get("grade_pool", list(active)))
         require(set(ids) <= teachers.keys(), f"Unknown eligible teacher: {aid}")
         # Supervised residential groups can require staff of a particular gender.
         # A mixed group must be configured explicitly by its administrator.
@@ -243,7 +254,10 @@ def build(snapshot):
             pass  # fixed count has no target deviation
         elif target == 0:
             for i, units in terms:
-                model.costs[i] += units * weight * 20
+                # Revised smart remedial uses recovery/targeted-support objectives
+                # rather than automatically preferring every teaching option.
+                if not (policy.get("educational_quality") and kind=="remedial"):
+                    model.costs[i] += units * weight * 20
         else:
             over = model.var(f"{aid}/over_target", 0, hi-target, weight * 20)
             under = model.var(f"{aid}/under_target", 0, target-lo, weight * 20)
@@ -302,6 +316,8 @@ def build(snapshot):
     # incur no penalty; more than two periods of one subject in a day is allowed
     # only at a soft cost when necessary to satisfy coverage and curriculum.
     for (gid, d, sid), units in subject_day_units.items():
+        if policy.get("educational_quality"):
+            continue  # exact subject-day caps and spread in quality.py
         overload = model.var(f"subject_daily_excess/{gid}/{d}/{sid}", 0, sum(units.values()), 3)
         model.add(list(units.items()) + [(overload, -1)], hi=2,
                   label=f"subject distribution {gid}/{d}/{sid}")
@@ -317,7 +333,7 @@ def build(snapshot):
                     model.add([(i, 1), (flag, -1)], hi=0, label="demanding flag")
                 model.add([(flag, 1)] + [(i, -1) for i in indices], hi=0, label="demanding flag")
             model.count(flags, hi=difficult_limit, label=f"demanding cap {scope}/{d}")
-        else:
+        elif difficult_mode == "periods":
             model.add([(i, block_size[i]) for i in set().union(*subjects_used.values())],
                       hi=difficult_limit, label=f"demanding period cap {scope}/{d}")
 
@@ -414,6 +430,7 @@ def build(snapshot):
             for tid in pool:
                 model.add(weekly_counts[tid, week, kind] + [(peak, -1)], hi=-history[tid],
                           label=f"balanced workload {tid}/{week}/{kind}")
+    add_quality(snapshot, model, candidates, periods)
     return model, candidates, off_vars
 
 
@@ -449,7 +466,8 @@ def definite_shortages(snapshot, candidates, offs):
         if a["kind"] == "class":
             for g in a["groups"]:
                 cells.update((g,c.date,p) for p in c.periods)
-            subject_staff_dates[a["subject"],weeks[c.date]][c.teacher].add(c.date)
+            if a.get("subject"):
+                subject_staff_dates[a["subject"],weeks[c.date]][c.teacher].add(c.date)
         if a["kind"] == "holiday_duty" and (c.teacher,c.date) in eligible_credit:
             holiday_staff[c.date].add(c.teacher)
     for a in activities.values():
@@ -459,7 +477,7 @@ def definite_shortages(snapshot, candidates, offs):
         if a["min_count"] > possible:
             add(f"Not enough eligible, available assignments for {label} ({', '.join(a.get('dates',[])[:2])}).")
         activity_dates=a.get("dates",teaching)
-        if kind=="class" and activity_dates:
+        if kind=="class" and activity_dates and a.get("subject"):
             minimums[a["subject"],weeks[activity_dates[0]]] += a["min_count"]
     for (sid,w), needed in minimums.items():
         available = sum(min(teachers[tid].get("max_main_weekly", len(dates)*policy.get("max_main_daily",6)),
@@ -510,9 +528,13 @@ def result(snapshot, values, model, candidates, offs, status):
         workload[a["teacher"]][a["kind"]] += a["period_count"] if a["kind"] == "class" else 1
     for a in weekly_off:
         workload[a["teacher"]]["weekly_off"] += 1
-    return {"status": status, "assignments": sorted(assignments, key=lambda a: (a["date"], a["start"], a["activity"])),
+    output = {"status": status, "assignments": sorted(assignments, key=lambda a: (a["date"], a["start"], a["activity"])),
             "weekly_off": sorted(weekly_off, key=lambda a: (a["date"], a["teacher"])),
             "workload": {tid: dict(counts) for tid, counts in workload.items()}}
+    quality = audit_quality(snapshot, assignments)
+    if quality is not None:
+        output["quality"] = quality
+    return output
 
 
 def solve(snapshot, seconds=30):

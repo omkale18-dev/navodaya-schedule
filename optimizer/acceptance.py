@@ -54,7 +54,7 @@ def verify_output(snapshot, out):
         assert row["groups"] == a.get("groups", [])
         assert row["mode"] == a.get("mode", "teach" if kind == "class" else "supervise")
         assert t.get("active", True) and d not in t.get("unavailable_dates", [])
-        assert tid in a.get("eligible_teachers", teachers)
+        assert tid in a.get("eligible_teachers", a.get("grade_pool", teachers))
         assert d in a.get("dates", teaching) and d in calendar
         assert 0 <= start < end <= 1440
         assert kind == "class" or kind in t.get("roles", [])
@@ -81,13 +81,13 @@ def verify_output(snapshot, out):
                 selected = slots
                 for p in slots:
                     coverage[gid,d,p] += 1
-                if subjects[row["subject"]].get("demanding", demanding(subjects[row["subject"]]["name"])):
+                if row["subject"] and subjects[row["subject"]].get("demanding", demanding(subjects[row["subject"]]["name"])):
                     scope = groups[gid]["class_id"] if policy.get("demanding_scope","class") == "class" else gid
                     difficult[scope,d].add(row["subject"])
                     # Count a combined assignment once within each class scope.
             academic[tid,d].extend(selected)
             units = row["period_count"]
-            if subjects[row["subject"]].get("demanding", demanding(subjects[row["subject"]]["name"])):
+            if row["subject"] and subjects[row["subject"]].get("demanding", demanding(subjects[row["subject"]]["name"])):
                 for scope in {groups[g]["class_id"] if policy.get("demanding_scope","class") == "class" else g for g in row["groups"]}:
                     difficult_counts[scope,d]+=units
         else:
@@ -136,8 +136,12 @@ def verify_output(snapshot, out):
     max_difficult = max(map(len,difficult.values()),default=0)
     if policy.get("demanding_mode","distinct") == "distinct":
         assert max_difficult <= policy.get("max_demanding",3)
-    else:
+    elif policy.get("demanding_mode") == "periods":
         assert max(difficult_counts.values(),default=0) <= policy.get("max_demanding",3)
+    elif policy.get("demanding_mode") == "consecutive":
+        from .quality import audit_quality
+        if snapshot.get("planning_mode")=="routine":
+            assert audit_quality(snapshot,out["assignments"]) == out.get("quality")
     for a in activities.values():
         assert a["min_count"] <= activity_counts[a["id"]] <= a["max_count"], a["id"]
     for choice in snapshot.get("choice_sets",[]):
@@ -240,8 +244,8 @@ def main():
     parser.add_argument("--output",type=Path,help="Optional local result file (do not commit real data)")
     parser.add_argument("--regenerate",action="store_true",help="Also test a new absence with existing locks and an impossible staffing case (synthetic fixture only)")
     args=parser.parse_args()
-    if not 1<=args.seconds<=45:
-        parser.error("Use the production solve budget (1–45 seconds)")
+    if not 1<=args.seconds<=(45 if args.regenerate else 180):
+        parser.error("Use the production solve budget (1–180 seconds; regeneration max 45)")
     snapshot=json.loads(args.snapshot.read_text())
     out=benchmark(snapshot,args.seconds,"full-school")
     if args.output:

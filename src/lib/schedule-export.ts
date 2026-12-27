@@ -4,7 +4,7 @@ import ExcelJS from "exceljs";
 import type { SolveResult, Assignment } from "./schedule-plan.ts";
 import { clock } from "./schedule-plan.ts";
 import { assignmentLabel, buildGrid, combinedDuties, dayName, designation, groupDescription,
-  groupName, reportClasses, reportDates, subjectName, teacherCode, teacherIds, teacherName,
+  reportClasses, reportDates, subjectName, teacherCode, teacherIds, teacherName,
   timeLabel, workloadBuckets, workloadKinds, workloadRows, type ReportGrid, type WorkloadScope } from "./schedule-views.ts";
 
 export type ExportContext = {start:string;end:string;status:string;yearLabel?:string;recurring?:boolean};
@@ -130,13 +130,13 @@ export function buildScheduleWorkbook(r:SolveResult,ctx:ExportContext) {
     [9,16,11,20,33,53,25],{signature:true});
   const workload:Value[][]=[];
   for(const scope of (ctx.recurring?["horizon"]:["horizon","week","month"]) as WorkloadScope[])for(const bucket of workloadBuckets(r,scope))for(const row of workloadRows(r,scope,bucket.id)){
-    workload.push([scope==="horizon"?"Horizon total":scope==="week"?"Weekly":"Monthly",bucket.label,teacherName(r,row.id),designation(r,row.id),...workloadKinds.map(k=>row.counts[k])]);
+    workload.push([scope==="horizon"?"Horizon total":scope==="week"?"Weekly":"Monthly",bucket.label,teacherName(r,row.id),designation(r,row.id),...workloadKinds.map(k=>row.counts[k]),row.assignedMinutes,row.peakDailyMinutes]);
   }
-  tableSheet(wb,"Workload",ctx.recurring?"REGULAR WEEKLY WORKLOAD":"WORKLOAD (ONLY DATES IN THIS VERSION)",ctx,["Scope","Period","Teacher","Designation","Class periods","Remedial sessions","Evening sessions","MOD duties","Holiday duties","Weekly offs"],workload,[17,23,33,22,16,16,16,14,14,14]);
+  tableSheet(wb,"Workload",ctx.recurring?"REGULAR WEEKLY WORKLOAD":"WORKLOAD (ONLY DATES IN THIS VERSION)",ctx,["Scope","Period","Teacher","Designation","Class periods","Remedial sessions","Evening sessions","MOD duties","Holiday duties","Weekly offs","Assigned minutes","Peak daily minutes"],workload,[17,23,33,22,16,16,16,14,14,14,18,18]);
   // Exact audit rows remain available even when a block appears in multiple
   // visual period cells. This is the source for checking assignment counts.
   tableSheet(wb,"Assignments","ASSIGNMENT DETAILS",ctx,["Date","Start","End","Activity","Student groups","Subject / mode","Teacher","Academic periods","Cover for"],
-    sortAssignments(r.assignments).map(a=>[reportDate(a.date),a.kind==="mod"?null:a.start/1440,a.kind==="mod"?null:a.end/1440,assignmentLabel(r,a),a.groups.map(g=>groupName(r,g)).join(", "),subjectName(r,a),teacherName(r,a.teacher),a.period_count,a.replaced_teacher?teacherName(r,a.replaced_teacher):""]),
+    sortAssignments(r.assignments).map(a=>[reportDate(a.date),a.kind==="mod"?null:a.start/1440,a.kind==="mod"?null:a.end/1440,assignmentLabel(r,a),groupDescription(r,a.groups),subjectName(r,a),teacherName(r,a.teacher),a.period_count,a.replaced_teacher?teacherName(r,a.replaced_teacher):""]),
     [16,10,10,22,49,26,33,15,33],{timeColumns:[2,3]});
   return wb;
 }

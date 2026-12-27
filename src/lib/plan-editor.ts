@@ -1,4 +1,4 @@
-import { type Plan, type Activity, type Group, type Kind, type SolveResult, isDemanding } from "./schedule-plan.ts";
+import { type Plan, type Activity, type Group, type Kind, type SolveResult, isDemanding, activityTeacherPool } from "./schedule-plan.ts";
 
 export const DEFAULT_BELLS: Record<string, number[][]> = {
   junior: [[460,500],[540,580],[580,620],[620,655],[655,690],[700,740],[740,780],[780,820]],
@@ -42,7 +42,7 @@ export function splitStudentGroup(p: Plan, groupId: string, labels: string[]) {
   if(p.groups.length + names.length - 1 > 200) throw Error("Too many student groups.");
   const children: Group[] = names.map((label,i)=>({...original,
     id:nextId(p,"subgroup:"+original.class_id+":"+original.gender+":"+(i+1)),
-    label:(original.label??original.id)+" · "+label}));
+    label:(original.label??original.id)+" · "+label,facets:{...original.facets,["custom-"+Object.keys(original.facets??{}).length]:label}}));
   if(new Set(children.map(g=>g.id)).size!==children.length) throw Error("Duplicate group IDs.");
   p.groups = p.groups.flatMap(g=>g.id===groupId?children:[g]);
   const changed: string[]=[];
@@ -243,8 +243,8 @@ export function preflight(p:Plan):PlanIssue[] {
     const min=rows.reduce((n,a)=>n+a.min_count,0),max=rows.reduce((n,a)=>n+a.max_count,0);
     if(total<=0||total<min||total>max) push("classes",`${g.label??g.id}: ${total} slots in week ${week}; approved ranges cover ${min}–${max}.`);
   }
-  const elig=(a:Activity) => active.filter(t=>(!a.gender||a.gender===t.gender)&&(!a.eligible_teachers||a.eligible_teachers.includes(t.id))&&
-    (a.kind==="class"||t.roles.includes(a.kind))&&(!(a.kind==="class"||a.mode==="teach")||!!a.subject&&t.subjects.includes(a.subject))&&
+  const elig=(a:Activity) => active.filter(t=>(!a.gender||a.gender===t.gender)&&(!activityTeacherPool(a)||activityTeacherPool(a)!.includes(t.id))&&
+    (a.kind==="class"||t.roles.includes(a.kind))&&(!(a.kind==="class"&&a.mode!=="supervise"||a.mode==="teach")||!!a.subject&&t.subjects.includes(a.subject))&&
     a.dates.some(d=>!t.unavailable_dates?.includes(d))&&
     (a.kind!=="class"||t.max_main_weekly===undefined||t.max_main_weekly>0)&&
     (a.kind!=="remedial"||t.max_remedial_weekly===undefined||t.max_remedial_weekly>0)&&
@@ -278,6 +278,10 @@ export function preflight(p:Plan):PlanIssue[] {
       push("activities","Remedial "+label+" on "+a.dates[0]+" includes students not taking that subject. Review the session groups or smart choices.");
     if(["class","remedial","evening"].includes(a.kind)&&!a.groups?.length)push("activities","Choose student groups for "+label+".");
     if(a.min_count>0&&!elig(a).length)push(a.kind==="class"?"staff":"activities","No eligible available teacher for "+label+" ("+a.dates[0]+").");
+    if(p.planning_mode==="routine"&&p.policy?.educational_quality&&a.kind==="class"){
+      if(a.min_count!==a.max_count||a.target_count!==a.min_count||a.min_count<1)push("classes","Set an exact weekly period count for "+label+".");
+      if(a.core_daily&&(a.min_count<a.dates.length||(a.block_periods??1)!==1))push("classes","Daily core lesson requires one period on each teaching day: "+label+".");
+    }
     if(a.kind==="class"&&a.block_periods&&Math.ceil(a.min_count/a.block_periods)>Math.floor(a.max_count/a.block_periods))
       push("classes","No whole lesson block fits the range for "+label+".");
   }
@@ -299,3 +303,4 @@ export function preflight(p:Plan):PlanIssue[] {
   return uniqueIssues(issues);
 }
 function uniqueIssues(issues:PlanIssue[]){return [...new Map(issues.map(x=>[x.section+":"+x.message,x])).values()];}
+

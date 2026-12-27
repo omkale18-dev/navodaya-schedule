@@ -46,6 +46,20 @@ jobs:
       - run: python -m pip install -r optimizer/requirements.txt
       - run: node --experimental-strip-types scripts/test-schedule-school.mjs /tmp/synthetic-school.json
       - run: python -m optimizer.acceptance /tmp/synthetic-school.json --seconds 45 --regenerate
+  educational-quality-school:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r optimizer/requirements.txt
+      - run: node --experimental-strip-types scripts/test-schedule-school.mjs /tmp/quality-school.json --routine-quality
+      - run: python -m optimizer.acceptance /tmp/quality-school.json --seconds 180
   recurring-acceptance:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -79,6 +93,7 @@ jobs:
       - run: node --experimental-strip-types scripts/test-schedule-editor.mjs
       - run: node --experimental-strip-types scripts/test-schedule-historical-import.mjs
       - run: node --experimental-strip-types scripts/test-schedule-views.mjs
+      - run: node --experimental-strip-types scripts/test-schedule-quality.mjs
       - run: npm ci --no-audit --no-fund
       - run: node --experimental-strip-types scripts/test-schedule-export.mjs
       - run: npx tsc --noEmit

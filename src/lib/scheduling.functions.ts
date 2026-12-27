@@ -112,6 +112,7 @@ export const generateScheduleDraft = createServerFn({ method: "POST" })
     if (!["OPTIMAL", "FEASIBLE"].includes(result.status)) {
       return { id: null, result, message: result.message ?? "No verified schedule was found. Existing timetable unchanged." };
     }
+    if(plan.planning_mode==="routine"&&result.quality?.version!==1)throw Error("The revised educational checks were not returned. Restart the updated scheduler; no draft was saved.");
     if(plan.planning_mode)result.schedule_kind=plan.planning_mode;
     if(plan.planning_mode==="operations"){
       const preferred=new Map(plan.activities.map(a=>[a.id,a.preferred_teacher]));
@@ -124,7 +125,7 @@ export const generateScheduleDraft = createServerFn({ method: "POST" })
     result.subject_labels = Object.fromEntries(master.data.subjects.map(s => [s.id, s.name]));
     result.report_metadata = {
       calendar: plan.calendar.map(({id,teaching,holiday_duty})=>({id,teaching,holiday_duty})),
-      groups: plan.groups.map(({id,class_id,band})=>({id,class_id,band})),
+      groups: plan.groups.map(({id,class_id,band,gender,facets})=>({id,class_id,band,gender,facets})),
       classes: master.data.classes.map(({id,name,display_order})=>({id,name,display_order})),
       teachers: master.data.teachers.filter(t=>plan.teachers.some(p=>p.id===t.id&&p.active)).map(({id,code,full_name,designation})=>({id,code,full_name,designation})),
       periods: plan.periods ?? DEFAULT_BELLS,
@@ -143,6 +144,10 @@ export const publishScheduleDraft = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => ({ id: uuid(object(data).id) }))
   .handler(async ({ data, context }) => {
     await requireAdmin(context);
+    const {data: draft,error: readError}=await context.supabase.from("schedule_versions").select("snapshot,result").eq("id",data.id).single();
+    if(readError||!draft)throw Error("Draft unavailable.");
+    const snapshot=draft.snapshot as unknown as Plan, check=draft.result as unknown as SolveResult;
+    if(snapshot.planning_mode==="routine"&&check.quality?.version!==1)throw Error("Generate a new regular timetable with the revised educational rules before publishing.");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: version, error } = await supabaseAdmin.rpc("publish_schedule_draft", {
       p_version: data.id, p_actor: context.userId,

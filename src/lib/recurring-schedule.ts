@@ -1,6 +1,6 @@
 // Regular timetable and dated operational weeks share the existing planning contract.
 // No school dates or absences are baked into the reusable Monday–Saturday pattern.
-import {makePlan, type Plan, type SolveResult, type Master, type Activity, type Assignment} from "./schedule-plan.ts";
+import {makePlan, configureGradeEligibility, activityTeacherPool, type Plan, type SolveResult, type Master, type Activity, type Assignment} from "./schedule-plan.ts";
 
 import {DEFAULT_BELLS} from "./plan-editor.ts";
 
@@ -14,6 +14,58 @@ export function makeRoutine(master:Master, anchor:string) {
   plan.planning_mode="routine";
   plan.calendar=plan.calendar.filter(d=>d.teaching).map(d=>({...d,require_mod:false,holiday_duty:false}));
   plan.activities=plan.activities.filter(regular);
+  plan.policy={...plan.policy,educational_quality:true,demanding_mode:"consecutive",max_demanding:3};
+  // Use the reviewed historical counts as exact requirements. A reviewed
+  // administrator can change a count, not an optimizer searching for coverage.
+  const days=plan.calendar.map(d=>d.id);
+  for(const a of plan.activities.filter(a=>a.kind==="class")){
+    a.min_count=a.max_count=a.target_count??a.min_count;a.target_count=a.min_count;
+    const name=plan.subjects.find(s=>s.id===a.subject)?.name.toLowerCase();
+    if(["mathematics","maths","english"].includes(name??"")&&a.min_count>=days.length)a.core_daily=true;
+  }
+  // Parallel physics/chemistry is a proposed rotating practical, not an
+  // exclusive subject choice. Split the 4 paired periods into two 2-period
+  // lab visits per batch. Leave genuine electives unchanged.
+  for(const c of master.classes){
+    const groups=plan.groups.filter(g=>g.class_id===c.id);
+    const paired=plan.activities.filter(a=>a.kind==="class"&&a.id.endsWith(":PHY/CHEM")&&a.groups?.some(id=>groups.some(g=>g.id===id)));
+    if(paired.length){
+      if(paired.length!==2||!paired.every(a=>a.min_count===paired[0].min_count&&a.min_count%2===0)||!groups.every(g=>g.facets?.["PHY/CHEM"]))
+        throw Error(c.name+": Physics/Chemistry practical rotation needs two matched, even weekly period counts. Review the imported curriculum.");
+
+      const names=paired.map(a=>plan.subjects.find(s=>s.id===a.subject)?.name??"");
+      if(!names.includes("Physics")||!names.includes("Chemistry"))throw Error(c.name+": review the Physics/Chemistry practical subjects.");
+      {
+        const batches=[groups.filter(g=>g.facets?.["PHY/CHEM"]==="Physics"),groups.filter(g=>g.facets?.["PHY/CHEM"]==="Chemistry")];
+        const count=paired[0].min_count/2;
+        plan.activities=plan.activities.filter(a=>!paired.includes(a));
+        for(const [i,batch] of batches.entries())for(const a of paired){
+          const name=plan.subjects.find(s=>s.id===a.subject)!.name;
+          const key=(i===0)===(name==="Physics")?"A":"B";
+          plan.activities.push({...a,id:a.id+":batch-"+(i+1),groups:batch.map(g=>g.id),
+            label:name+" practical · Batch "+(i===0?"A":"B"),min_count:count,max_count:count,target_count:count,
+            block_periods:count%2===0?2:1,practical:true,room:name+" lab",parallel_key:"rotation:"+c.id+":"+key});
+        }
+        for(const [i,batch] of batches.entries())for(const g of batch)g.facets={...g.facets,"PHY/CHEM":"Batch "+(i===0?"A":"B")};
+        warnings.push(c.name+": Physics/Chemistry parallel periods proposed as rotating practical batches; verify the actual lab arrangement.");
+      }
+    }
+    for(const g of groups){
+      const gender=g.gender==="male"?"boys":"girls";
+      const facets=Object.values(g.facets??{});
+      g.label=c.name+" "+gender+(facets.length?" · "+facets.join(" / "):"");
+    }
+    const totals=groups.map(g=>plan.activities.filter(a=>a.kind==="class"&&a.groups?.includes(g.id)).reduce((n,a)=>n+a.min_count,0));
+    const total=days.length*((plan.periods??DEFAULT_BELLS)[groups[0]?.band]?.length??0);
+    if(totals.length&&totals.every(n=>n===totals[0])&&totals[0]<total){
+      const count=total-totals[0];
+      plan.activities.push({id:"study:"+c.id,kind:"class",mode:"supervise",label:"Supervised study",groups:groups.map(g=>g.id),
+        dates:days,min_count:count,max_count:count,target_count:count});
+      warnings.push(c.name+": "+count+" unallocated academic period(s) proposed as supervised study, rather than increasing another subject.");
+    }
+  }
+  configureGradeEligibility(plan,master);
+  warnings.push("Review exact subject counts, grade-qualified teacher pools and practical rotations. Daily Maths/English repeat at a consistent class-specific time; maximum three consecutive demanding periods replaces the old distinct-subject cap.");
   return {plan,warnings:[...warnings,"The reference week is used internally only. This regular timetable repeats Monday–Saturday until changed. Plan duties and substitutions separately."]};
 }
 
@@ -81,10 +133,10 @@ export function replacementCandidates(plan:Plan,result:SolveResult,key:Assignmen
   return plan.teachers.flatMap(t=>{
     if(!t.active||t.id===selected.teacher||t.unavailable_dates?.includes(selected.date)||
       result.weekly_off.some(o=>o.teacher===t.id&&o.date===selected.date)||
-      (activity.eligible_teachers&&!activity.eligible_teachers.includes(t.id))||
+      (activityTeacherPool(activity)&&!activityTeacherPool(activity)!.includes(t.id))||
       (activity.gender&&activity.gender!==t.gender)||
       (selected.kind!=="class"&&!t.roles.includes(selected.kind))||
-      ((selected.kind==="class"||selected.mode==="teach")&&(!selected.subject||!t.subjects.includes(selected.subject))))return [];
+      ((selected.kind==="class"&&selected.mode!=="supervise"||selected.mode==="teach")&&(!selected.subject||!t.subjects.includes(selected.subject))))return [];
     const assignments=result.assignments.filter(a=>a.teacher===t.id);
     const today=assignments.filter(a=>a.date===selected.date);
     // MOD is an all-day designation but can coexist with teaching/supervision.

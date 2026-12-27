@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { makePlan,validatePlan } from "../src/lib/schedule-plan.ts";
+import { makeRoutine } from "../src/lib/recurring-schedule.ts";
 import { splitEntireClass,mergeClassLessons,refreshSmartRemedial,preflight } from "../src/lib/plan-editor.ts";
 
 const juniors={"Maths":6,"English":6,"Hindi":6,"Science":6,"Social Science":6,"Marathi":4,"Computer":4,"Art":2,"Music":2,"SUPW":2,"PR":4};
@@ -16,19 +17,29 @@ const teachers=Object.entries(counts).flatMap(([subject,n])=>Array.from({length:
   id:"t-"+sid(subject)+"-"+(i+1),code:"T-"+sid(subject)+"-"+(i+1),full_name:"Synthetic "+subject+" "+(i+1),subject,is_active:true,
   max_main_periods:30,max_remedial:5,max_evening:3,designation:"Synthetic teacher"
 })));
+const routineQuality=process.argv.includes("--routine-quality");
 const names=["VI-A","VI-B","VII-A","VII-B","VIII-A","VIII-B","IX-A","IX-B","X-A","X-B","XI-SCI","XI-COM","XII-SCI","XII-COM"];
 const classes=names.map((name,i)=>({id:"c"+(i+1),name,group_type:i<6?"Junior":"Senior",display_order:i+1}));
 const mappings=classes.flatMap((c,i)=>{
   const curriculum=i<6?juniors:i<10?middle:c.name.includes("SCI")?sci:commerce;
   assert.equal(Object.values(curriculum).reduce((a,b)=>a+b,0),48);
   // XI Science has disjoint maths and biology elective batches.
-  const entries=Object.entries(i===10?{...curriculum,Biology:8}:curriculum);
+  const entries=Object.entries(!routineQuality&&i===10?{...curriculum,Biology:8}:curriculum);
   return entries.map(([name,periods],j)=>({id:c.id+"-"+sid(name),class_id:c.id,subject_id:sid(name),teacher_id:teachers.filter(t=>t.subject===name)[(i+j)%counts[name]].id,periods_per_week:periods}));
 });
 const master={teachers,classes,subjects,mappings};
-const {plan}=makePlan(master,"2026-12-28");
+const {plan}=routineQuality?makeRoutine(master,"2026-12-28"):makePlan(master,"2026-12-28");
 const roles=["remedial","evening","mod","holiday_duty"];
 for(const [i,t] of plan.teachers.entries()){t.gender=i%2?"female":"male";t.roles=[...roles];t.duty_history={mod:i%4,holiday_duty:i%3};}
+if(routineQuality){
+  assert.deepEqual(preflight(plan),[]);
+  const checked=validatePlan(plan,master);
+  assert.equal(checked.groups.length,28);
+  assert.equal(checked.calendar.length,6);
+  if(process.argv[2])writeFileSync(process.argv[2],JSON.stringify(checked));
+  console.log("PASS: revised 14-section synthetic regular timetable setup");
+  process.exit(0);
+}
 // A real leave pattern; the substitute pool must absorb it.
 plan.teachers.find(t=>t.id===teachers.find(t=>t.subject==="Maths").id).unavailable_dates=["2026-12-29"];
 plan.teachers.find(t=>t.id===teachers.find(t=>t.subject==="Science").id).unavailable_dates=["2026-12-31"];

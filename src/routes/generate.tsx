@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { Wand2, ShieldCheck, AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
 import { academicYearsQuery, teachersQuery, classesQuery, scheduleVersionsQuery, readScheduleVersion, publishedScheduleQuery } from "@/lib/queries";
 import { prepareSchedulePlan, generateScheduleDraft, publishScheduleDraft, reviewImportedPlan } from "@/lib/scheduling.functions";
-import { nextMonday, type Plan, type Assignment, type SolveResult } from "@/lib/schedule-plan";
+import { nextMonday, refreshGradePools, type Plan, type Assignment, type SolveResult } from "@/lib/schedule-plan";
 import { preflight, teachingDates, refreshSmartRemedial, type PlanIssue } from "@/lib/plan-editor";
 import { ScheduleReport, ScheduleWorkload, ScheduleDownload } from "@/components/ScheduleReport";
 import { SubstitutionPanel } from "@/components/SubstitutionPanel";
@@ -51,7 +51,7 @@ function GeneratePage() {
   const issueText=(x:PlanIssue)=>Object.entries(teacherNames).reduce((s,[id,name])=>s.replaceAll(id,name),x.message);
   const edit=(fn:(p:Plan)=>void)=>{
     if(!plan||busy)return;
-    try { const copy=structuredClone(plan);fn(copy);refreshSmartRemedial(copy);setPlan(copy);setReviewed(false);setApprovePublish(false);setDirty(true);setFailure(""); }
+    try { const copy=structuredClone(plan);fn(copy);refreshSmartRemedial(copy);refreshGradePools(copy);setPlan(copy);setReviewed(false);setApprovePublish(false);setDirty(true);setFailure(""); }
     catch(e){setFailure(e instanceof Error?e.message:"Unable to update plan.");}
   };
   const acceptPlan=(p:Plan)=>{setPlan(p);setReviewed(false);setApprovePublish(false);setTechnical("");};
@@ -164,7 +164,7 @@ function GeneratePage() {
             <label className="block text-xs">Import file<input className="block" type="file" accept=".json,application/json" onChange={async e=>{const f=e.target.files?.[0];if(f){if(f.size>1800000){toast.error("Plan too large");return;}setTechnical(await f.text());}}}/></label>
             <textarea aria-label="Technical plan JSON" className="w-full border rounded p-2 font-mono text-xs min-h-48" value={technical} onChange={e=>setTechnical(e.target.value)} spellCheck={false}/><Button size="sm" variant="outline" disabled={!!busy||!technical.trim()} onClick={applyTechnical}>Validate and apply JSON</Button></div>
         </details>}
-        <label className="flex gap-2 items-start text-sm"><input type="checkbox" className="mt-1" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>{plan.planning_mode==="operations"?"I have reviewed the fixed regular timetable and weekly duty requirements.":"I have reviewed staff eligibility, class groups, period ranges and residential activities."}</label>
+        <label className="flex gap-2 items-start text-sm"><input type="checkbox" className="mt-1" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>{plan.planning_mode==="operations"?"I have reviewed the fixed regular timetable and weekly duty requirements.":"I have reviewed grade eligibility, exact subject counts, daily core periods, practical batches and residential activities."}</label>
         <Button disabled={!reviewed||issues.length>0||!!busy||!active} onClick={run}><Wand2 className="h-4 w-4 mr-1"/>Generate verified draft</Button>
       </>}
       <div className="flex justify-between pt-3 border-t"><Button variant="outline" disabled={!!busy} onClick={()=>setStep(n=>plan.planning_mode==="operations"?0:n-1)}><ChevronLeft className="h-4 w-4"/>Back</Button>{step<4&&<Button disabled={!!busy} onClick={()=>setStep(n=>n+1)}>Continue<ChevronRight className="h-4 w-4"/></Button>}</div>
@@ -172,9 +172,25 @@ function GeneratePage() {
     {step===5&&review&&<div className="space-y-4"><Card className="p-5 space-y-3">
       <div className="flex flex-wrap justify-between items-center gap-2"><div><h2 className="font-semibold text-lg flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-emerald-600"/>{review.status==="published"?"Published schedule":review.status==="archived"?"Archived schedule":"Verified draft"}</h2><p className="text-sm text-muted-foreground">{review.result.schedule_kind==="routine"?"Regular Monday–Saturday timetable":review.start+" – "+review.end} · {review.result.status.toLowerCase()}</p></div><ScheduleDownload result={review.result} start={review.start} end={review.end} status={review.status} yearLabel={active?.year_label}/></div>
       <div className="flex flex-wrap gap-5 text-sm"><span><strong>{review.result.assignments.length}</strong> assignments</span><span><strong>{review.result.weekly_off.length}</strong> weekly offs</span><span><strong>{review.result.assignments.filter(a=>a.kind==="class").reduce((n,a)=>n+a.period_count,0)}</strong> teaching periods</span></div>
+      {review.result.quality&&<div className="border rounded-lg p-4 space-y-3">
+        <h3 className="font-semibold">Educational quality checks</h3>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+          <div><div className="text-muted-foreground">Exact class requirements</div><strong>{review.result.quality.class_requirements}</strong></div>
+          <div><div className="text-muted-foreground">Permanent class–subject teachers</div><strong>{review.result.quality.lead_assignments}</strong></div>
+          <div><div className="text-muted-foreground">Daily core requirements</div><strong>{review.result.quality.core_daily_requirements}</strong></div>
+          <div><div className="text-muted-foreground">Longest demanding run</div><strong>{review.result.quality.max_demanding_run} periods</strong></div>
+          <div><div className="text-muted-foreground">Peak demanding periods / day</div><strong>{review.result.quality.max_daily_demanding??"—"}</strong></div>
+          <div><div className="text-muted-foreground">Supervised remedial</div><strong>{review.result.quality.supervised_remedial}</strong></div>
+          <div><div className="text-muted-foreground">Remedial teaching</div><strong>{review.result.quality.teaching_remedial}</strong></div>
+          <div><div className="text-muted-foreground">Approved grade-exception periods</div><strong>{review.result.quality.grade_exceptions}</strong></div>
+          <div><div className="text-muted-foreground">Heavy teacher-days</div><strong>{review.result.quality.heavy_teacher_days}</strong></div>
+        </div>
+        <p className="text-xs text-muted-foreground">Review the remaining grade exceptions and heavy teacher-days. A feasible result passed the hard rules but is not necessarily the best possible result.</p>
+      </div>}
+      {review.result.schedule_kind==="routine"&&!review.result.quality&&review.status==="draft"&&<p className="text-sm text-destructive">This is an earlier draft. Generate a new regular timetable with educational quality checks before publishing.</p>}
       {dirty&&<p className="text-sm text-destructive">The setup has changed. This report is the last saved result; regenerate before publishing changes.</p>}
       <div className="flex gap-2 flex-wrap">{plan?.planning_mode!=="operations"&&<Button variant="outline" disabled={!!busy} onClick={()=>setStep(4)}>Review / regenerate</Button>}<Button variant="outline" disabled={!!busy} onClick={()=>setStep(0)}>Back to schedule management</Button></div>
-      {review.status==="draft"&&<><label className="flex gap-2 text-sm items-start"><input type="checkbox" className="mt-1" disabled={dirty||!!busy} checked={approvePublish} onChange={e=>setApprovePublish(e.target.checked)}/>{review.result.schedule_kind==="routine"?"Approve this regular timetable. Generate weekly duties separately afterward.":"Approve this dated schedule, including duties and any substitutions. The regular timetable remains unchanged."} Previous versions are retained.</label><Button disabled={dirty||!approvePublish||!!busy} onClick={doPublish}>Publish selected draft</Button></>}
+      {review.status==="draft"&&<><label className="flex gap-2 text-sm items-start"><input type="checkbox" className="mt-1" disabled={dirty||!!busy} checked={approvePublish} onChange={e=>setApprovePublish(e.target.checked)}/>{review.result.schedule_kind==="routine"?"Approve this regular timetable. Generate weekly duties separately afterward.":"Approve this dated schedule, including duties and any substitutions. The regular timetable remains unchanged."} Previous versions are retained.</label><Button disabled={dirty||!approvePublish||!!busy||(review.result.schedule_kind==="routine"&&!review.result.quality)} onClick={doPublish}>Publish selected draft</Button></>}
     </Card><ScheduleReport result={review.result} onLock={review.status==="draft"&&!busy&&plan?.planning_mode!=="operations"?lock:undefined} onLockOff={review.status==="draft"&&!busy&&plan?.planning_mode!=="operations"?lockOff:undefined}/>
       <h2 className="font-semibold">Workload & reports</h2><ScheduleWorkload result={review.result}/></div>}
   </div>;

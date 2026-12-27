@@ -17,7 +17,7 @@ export const assignmentLabel = (r:SolveResult,a:Assignment) => r.activity_labels
 export const teacherName = (r:SolveResult,id:string) => r.teacher_labels?.[id]??r.report_metadata?.teachers.find(t=>t.id===id)?.full_name??id;
 export const teacherCode = (r:SolveResult,id:string) => r.report_metadata?.teachers.find(t=>t.id===id)?.code??teacherName(r,id).split(" — ")[0];
 export const designation = (r:SolveResult,id:string) => r.report_metadata?.teachers.find(t=>t.id===id)?.designation??"";
-export const subjectName = (r:SolveResult,a:Assignment) => a.subject?r.subject_labels?.[a.subject]??a.subject:a.kind==="remedial"?"Supervised study":"";
+export const subjectName = (r:SolveResult,a:Assignment) => a.subject?r.subject_labels?.[a.subject]??a.subject:(a.kind==="remedial"||a.kind==="class"&&a.mode==="supervise")?"Supervised study":"";
 export const groupName = (r:SolveResult,id:string) => r.group_labels?.[id]??id;
 const unique = <T,>(a:T[])=>[...new Set(a)];
 export const reportDates = (r:SolveResult) => unique([...(r.report_metadata?.calendar.map(d=>d.id)??[]),...r.assignments.map(a=>a.date),...r.weekly_off.flatMap(o=>[o.date,o.duty_date])]).sort();
@@ -32,7 +32,32 @@ export function reportClasses(r:SolveResult) {
 }
 export function groupDescription(r:SolveResult,ids:string[]) {
   const set=new Set(ids), used=new Set<string>(), labels:string[]=[];
-  for(const c of reportClasses(r)) if(c.groups.every(g=>set.has(g))) {labels.push(c.name);c.groups.forEach(g=>used.add(g));}
+  for(const c of reportClasses(r)) {
+    const selected=c.groups.filter(g=>set.has(g));
+    if(!selected.length)continue;
+    if(selected.length===c.groups.length){labels.push(c.name);selected.forEach(g=>used.add(g));continue;}
+    const all=r.report_metadata?.groups.filter(g=>c.groups.includes(g.id))??[];
+    // A cohort may be a whole elective, practical batch, or gender section.
+    // Collapse it only when the exact same atomic membership is represented.
+    const dimensions=(g:typeof all[number])=>{
+      const explicit={...g.facets,...(g.gender?{"gender":g.gender}: {})};
+      if(Object.keys(explicit).length)return explicit as Record<string,string>;
+      // Old exports often encoded these dimensions in their display label.
+      const label=groupName(r,g.id), facets:Record<string,string>={};
+      if(label.startsWith(c.name+" boys"))facets.gender="male";
+      else if(label.startsWith(c.name+" girls"))facets.gender="female";
+      for(const part of label.split(" · ").slice(1)){const match=part.match(/^(.+)=(.+)$/);if(match)facets[match[1]]=match[2];}
+      return facets;
+    };
+    const selectedMeta=all.filter(g=>set.has(g.id));
+    if(selectedMeta.length===selected.length&&selectedMeta.length){
+      const first=dimensions(selectedMeta[0]);const common=Object.entries(first).filter(([k,v])=>selectedMeta.every(g=>dimensions(g)[k]===v));
+      if(common.length&&all.filter(g=>common.every(([k,v])=>dimensions(g)[k]===v)).length===selected.length){
+        const desc=common.map(([k,v])=>k==="gender"?(v==="male"?"boys":"girls"):v.match(/^\d+$/)?k+" "+v:v).join(" · ");
+        labels.push(c.name+" "+desc);selected.forEach(g=>used.add(g));continue;
+      }
+    }
+  }
   for(const id of ids) if(!used.has(id)){labels.push(groupName(r,id));used.add(id);}
   return labels.join(", ");
 }
@@ -71,7 +96,7 @@ const extras:GridColumn[]=[{key:"remedial",label:"Remedial"},{key:"evening",labe
 const dutyColumn:GridColumn={key:"duties",label:"Duty / weekly off"};
 const countLabel=(a:Assignment)=>a.period_count>1?" ("+a.period_count+"-period block)":"";
 function classText(r:SolveResult,a:Assignment,ids:string[]){
-  const qualifier=ids.every(g=>a.groups.includes(g))?"":"\n"+a.groups.filter(g=>ids.includes(g)).map(g=>groupName(r,g)).join(", ");
+  const qualifier=ids.every(g=>a.groups.includes(g))?"":"\n"+groupDescription(r,a.groups.filter(g=>ids.includes(g)));
   return (a.kind==="evening"?"Supervision":subjectName(r,a))+" ("+teacherCode(r,a.teacher)+")"+(a.replaced_teacher?" · cover for "+teacherCode(r,a.replaced_teacher):"")+countLabel(a)+qualifier;
 }
 const teacherText=(r:SolveResult,a:Assignment)=>groupDescription(r,a.groups)+"\n"+subjectName(r,a)+countLabel(a)+(a.replaced_teacher?" · cover for "+teacherCode(r,a.replaced_teacher):"");
@@ -117,7 +142,13 @@ export function workloadRows(r:SolveResult,scope:WorkloadScope="horizon",bucket=
   for(const id of teacherIds(r))counts.set(id,{class:0,remedial:0,evening:0,mod:0,holiday_duty:0,weekly_off:0});
   for(const a of r.assignments)if(matches(a.date))counts.get(a.teacher)![a.kind]+=a.kind==="class"?a.period_count:1;
   for(const o of r.weekly_off)if(matches(o.date))counts.get(o.teacher)!.weekly_off++;
-  return [...counts].map(([id,counts])=>({id,counts}));
+  return [...counts].map(([id,counts])=>{
+    const rows=r.assignments.filter(a=>a.teacher===id&&matches(a.date)&&a.kind!=="mod");
+    const daily=new Map<string,number>();
+    for(const a of rows)daily.set(a.date,(daily.get(a.date)??0)+a.end-a.start);
+    return {id,counts,assignedMinutes:[...daily.values()].reduce((n,m)=>n+m,0),
+      peakDailyMinutes:Math.max(0,...daily.values())};
+  });
 }
 export function combinedDuties(r:SolveResult){
   return reportDates(r).map(date=>{

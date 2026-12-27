@@ -13,12 +13,15 @@ export type MasterSnapshot = { data: Master; revision: string; published_id: str
 export type Kind = "class" | "remedial" | "evening" | "mod" | "holiday_duty";
 export type PlanTeacher = { id: string; subjects: string[]; roles: Kind[]; active: boolean;
   gender?: "male" | "female"; max_main_weekly?: number; max_remedial_weekly?: number;
-  max_evening_weekly?: number; unavailable_dates?: string[]; duty_history?: Record<string, number> };
-export type Group = { id: string; class_id: string; band: string; gender?: "male" | "female" | "mixed"; label?: string };
+  max_evening_weekly?: number; unavailable_dates?: string[]; duty_history?: Record<string, number>;
+  teaching_levels?: string[]; grade_exceptions?: string[] };
+export type Group = { id: string; class_id: string; band: string; gender?: "male" | "female" | "mixed"; label?: string; level?: string; facets?: Record<string,string> };
 export type Activity = { id: string; kind: Kind; dates: string[]; min_count: number; max_count: number;
   target_count?: number; subject?: string; groups?: string[]; eligible_teachers?: string[];
   mode?: "teach" | "supervise"; gender?: "male" | "female"; windows?: number[][]; block_periods?: number;
-  priority?: number; label?: string; preferred_teacher?: string };
+  priority?: number; label?: string; preferred_teacher?: string;
+  grade_pool?: string[]; grade_preferred?: string[]; core_daily?: boolean; fixed_period?: number;
+  parallel_key?: string; room?: string; practical?: boolean };
 export type Lock = { activity: string; teacher: string; date: string; start: number };
 export type Plan = {
   planning_mode?: "routine" | "operations"; routine_id?: string;
@@ -37,7 +40,7 @@ export type Assignment = Lock & { kind: Kind; end: number; period_count: number;
 // Public historical display fields only: no private leave, locks or eligibility.
 export type ReportMetadata = {
   calendar: { id: string; teaching?: boolean; holiday_duty?: boolean }[];
-  groups: {id:string; class_id:string; band:string}[];
+  groups: {id:string; class_id:string; band:string; gender?:Group["gender"]; facets?:Record<string,string>}[];
   classes: {id:string; name:string; display_order:number}[];
   teachers: {id:string; code:string; full_name:string; designation?:string}[];
   periods: Record<string,number[][]>;
@@ -54,6 +57,7 @@ export type SolveResult = {
   teacher_labels?: Record<string, string>;
   subject_labels?: Record<string, string>;
   activity_labels?: Record<string, string>;
+  quality?: {version:number; class_requirements:number; lead_assignments:number; core_daily_requirements:number; max_same_subject_periods:number; max_demanding_run:number; max_daily_demanding?:number; supervised_remedial:number; teaching_remedial:number; grade_exceptions:number; heavy_teacher_days:number; notes:string[]};
   report_metadata?: ReportMetadata;
 };
 export type PublishedSchedule = {
@@ -64,7 +68,8 @@ export type Draft = { id: string; status: "draft" | "published" | "archived"; ho
   horizon_end: string; created_at: string; snapshot: Plan; result: SolveResult };
 
 const nonDemanding = new Set(["computer", "computer science", "comp", "supw", "art", "music", "pe", "pr",
-  "physical education", "health check", "healthcare", "health care"]);
+  "physical education", "health check", "healthcare", "health care", "skill it", "handicraft", "we",
+  "work education", "yoga", "library", "counseling", "counselling"]);
 const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 export const isDemanding = (s: string) => !nonDemanding.has(normalize(s));
 const kinds = new Set<Kind>(["class", "remedial", "evening", "mod", "holiday_duty"]);
@@ -95,6 +100,40 @@ function mappingTeachers(m: Master["mappings"][number]): string[] {
   }
   return [...ids];
 }
+
+// For the revised routine, use the actual grade rather than the bell-time band.
+export function classLevel(name:string, groupType:string):string {
+  const grade=name.toUpperCase().match(/^(XII|XI|VIII|VII|VI|IX|X)(?=[\s-]|$)/)?.[1];
+  return grade==="XI"||grade==="XII"?"senior":grade==="IX"||grade==="X"?"middle":
+    grade?"junior":groupType.toLowerCase();
+}
+const gradeKey=(cid:string,sid:string)=>JSON.stringify([cid,sid]);
+export function configureGradeEligibility(p:Plan,master:Master) {
+  for(const g of p.groups) {
+    const c=master.classes.find(x=>x.id===g.class_id);
+    if(c)g.level=classLevel(c.name,c.group_type);
+  }
+  for(const t of p.teachers) {
+    const d=master.teachers.find(x=>x.id===t.id)?.designation?.toUpperCase()??"";
+    t.teaching_levels=/^PGT\b/.test(d)?["senior"]:/^TGT\b/.test(d)&&!/(COMP|COMPUTER|FCSA)/.test(d)?["junior","middle"]:["junior","middle","senior"];
+    // PGT junior exceptions must be explicitly configured, rather than
+    // silently carrying an old roster assignment forward.
+    t.grade_exceptions=master.mappings.filter(m=>mappingTeachers(m).includes(t.id)&&
+      (!/^PGT\b/.test(d)||master.classes.some(c=>c.id===m.class_id&&classLevel(c.name,c.group_type)!=="junior"))).map(m=>gradeKey(m.class_id,m.subject_id));
+  }
+  refreshGradePools(p);
+}
+export function refreshGradePools(p:Plan) {
+  if(!p.policy?.educational_quality)return;
+  for(const a of p.activities) {
+    if(!a.subject || (a.kind!=="class"&&a.mode!=="teach")){delete a.grade_pool;delete a.grade_preferred;continue;}
+    const groups=p.groups.filter(g=>a.groups?.includes(g.id));
+    const normal=(t:PlanTeacher,g:Group)=>!t.teaching_levels||!g.level||t.teaching_levels.includes(g.level);
+    a.grade_preferred=p.teachers.filter(t=>groups.every(g=>normal(t,g))).map(t=>t.id);
+    a.grade_pool=p.teachers.filter(t=>groups.every(g=>normal(t,g)||(g.level==="middle"&&t.teaching_levels?.length===1&&t.teaching_levels.includes("senior"))||t.grade_exceptions?.includes(gradeKey(g.class_id,a.subject!)))).map(t=>t.id);
+  }
+}
+export const activityTeacherPool=(a:Activity)=>a.eligible_teachers??a.grade_pool;
 
 export function makePlan(master: Master, monday: string): { plan: Plan; warnings: string[] } {
   must(isoDate(monday) && new Date(monday).getUTCDay() === 1, "Select a Monday");
@@ -131,7 +170,7 @@ export function makePlan(master: Master, monday: string): { plan: Plan; warnings
       groups.splice(groups.indexOf(g),1);
       for (const [index,subject] of members.entries()) {
         const id=g.id+":"+pair+"="+(index+1);
-        groups.push({...g,id,label:g.label+" · "+pair+"="+(index+1)});
+        groups.push({...g,id,label:g.label+" · "+pair+"="+(index+1),facets:{...g.facets,[pair]:master.subjects.find(s=>s.id===subject)?.name??subject}});
         splitMembership.set(id,{...splitMembership.get(g.id),[pair]:subject});
       }
       splitMembership.delete(g.id);
@@ -258,6 +297,10 @@ export function validatePlan(raw: unknown, master: Master): Plan {
   const p = structuredClone(raw) as Plan;
   must(p.planning_mode === undefined || ["routine","operations"].includes(p.planning_mode), "Invalid planning mode");
   const routine = p.planning_mode === "routine";
+  if(routine) {
+    must(p.policy?.educational_quality===true,"Prepare a fresh regular timetable using the revised educational rules.");
+    must(p.policy.demanding_mode==="consecutive","Use the approved three-consecutive-demanding-period rule.");
+  }
   const teacherIds = uniqueIds(p.teachers, "teacher", 150);
   const subjectIds = uniqueIds(p.subjects, "subject", 150);
   const groupIds = uniqueIds(p.groups, "group", 200);
@@ -311,6 +354,15 @@ export function validatePlan(raw: unknown, master: Master): Plan {
     must(!a.groups || (Array.isArray(a.groups) && a.groups.every(g => groupIds.has(g))), "Unknown activity group: " + a.id);
     must(!a.preferred_teacher || (p.planning_mode==="operations" && teacherIds.has(a.preferred_teacher)), "Invalid preferred teacher");
     must(!a.eligible_teachers || (Array.isArray(a.eligible_teachers) && a.eligible_teachers.every(t => teacherIds.has(t))), "Unknown eligible teacher: " + a.id);
+    if(routine&&a.kind==="class"){
+      must(a.min_count===a.max_count&&a.target_count===a.min_count&&a.min_count>=1,"Set exact approved weekly periods for "+a.id);
+      must(!!a.subject || a.mode==="supervise","Academic requirement needs a subject or supervised study.");
+      must(a.fixed_period===undefined||(Number.isInteger(a.fixed_period)&&a.fixed_period>=1&&a.fixed_period<=8),"Invalid fixed period");
+      must(a.room===undefined||(typeof a.room==="string"&&a.room.trim().length>0&&a.room.length<=120),"Invalid shared room");
+      must(a.parallel_key===undefined||(typeof a.parallel_key==="string"&&a.parallel_key.length<=200),"Invalid practical rotation");
+      if(a.room)a.room=a.room.trim().toLowerCase();
+      if(a.core_daily)must(a.min_count>=a.dates.length&&(a.block_periods??1)===1,"Daily core lesson needs one period on every teaching day.");
+    }
     if (a.kind === "evening" || a.kind === "holiday_duty") {
       must(a.gender === "male" || a.gender === "female", "Specify gender eligibility: " + a.id);
       if (a.kind === "evening") must(a.groups?.every(g => groupById.get(g)?.gender === a.gender), "Evening group gender mismatch: " + a.id);
@@ -328,6 +380,11 @@ export function validatePlan(raw: unknown, master: Master): Plan {
       "Missing required class/subject: " + (liveClasses.get(m.class_id)?.name ?? m.class_id) + " / " + (liveSubjects.get(m.subject_id)?.name ?? m.subject_id));
     const requiresSplit = Boolean(liveSubjects.get(m.subject_id)?.is_parallel || m.parallel_teacher_id ||
       (Array.isArray(m.allocations) && m.allocations.some(a => a?.parallel_group)));
+    if(routine){
+      const hasWhole = !Array.isArray(m.allocations)||!m.allocations.length||m.allocations.some(a=>!a?.parallel_group);
+      if(hasWhole&&!requiresSplit) must(p.groups.filter(g=>g.class_id===m.class_id).every(g=>matching.some(a=>a.groups?.includes(g.id))),
+        "Every student in "+liveClasses.get(m.class_id)?.name+" must receive "+liveSubjects.get(m.subject_id)?.name);
+    }
     if (requiresSplit) {
       const classGroupCount = p.groups.filter(g => g.class_id === m.class_id).length;
       must(matching.some(a => (a.groups?.filter(g => groupById.get(g)?.class_id === m.class_id).length ?? 0) < classGroupCount),
@@ -360,7 +417,8 @@ export function validatePlan(raw: unknown, master: Master): Plan {
   must(p.activities.some(a => a.kind === "holiday_duty") || !p.calendar.some(d => d.holiday_duty), "Holiday duties required on marked dates");
   // Do not let an edited JSON disable the agreed hard limits.
   p.policy = { ...p.policy, max_main_daily: 6, max_consecutive: 3, max_demanding: 3,
-    max_weekly_off_daily: 2, fill_all_academic: true, demanding_mode: "distinct", demanding_scope: "class" };
+    max_weekly_off_daily: 2, fill_all_academic: true, demanding_mode: p.policy?.educational_quality?"consecutive":"distinct", demanding_scope: "class" };
+  if(p.policy.educational_quality)configureGradeEligibility(p,master);
   const physics = p.subjects.filter(s => normalize(s.name) === "physics");
   const chemistry = p.subjects.filter(s => normalize(s.name) === "chemistry");
   const pairs = Array.isArray(p.policy.critical_subject_pairs) ? p.policy.critical_subject_pairs : [];

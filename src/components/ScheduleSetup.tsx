@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { clock, kindLabels, type Activity, type Kind, type Plan } from "@/lib/schedule-plan";
+import { clock, kindLabels, activityTeacherPool, type Activity, type Kind, type Plan } from "@/lib/schedule-plan";
+import { groupDescription } from "@/lib/schedule-views";
 import { DEFAULT_BELLS, teachingDates, weekday, nextId, releaseLocks, removeActivities,
   splitEntireClass, mergeClassLessons, setTeachingDay, setRemedialDay, setHolidayDuty,
   copyEveningDay, setRemedialChoice, addRemedialSession, updateRemedialSession, remedialSubjects } from "@/lib/plan-editor";
@@ -12,7 +13,12 @@ const roles = ["remedial","evening","mod","holiday_duty"] as const;
 const toggle = (ids:string[],id:string,on:boolean) => on ? [...new Set([...ids,id])] : ids.filter(x=>x!==id);
 const toMinutes = (s:string) => { const [h,m]=s.split(":").map(Number); return h*60+m; };
 const subjectName = (p:Plan,id?:string) => p.subjects.find(s=>s.id===id)?.name??"Supervised study";
-const groupName = (p:Plan,id:string) => p.groups.find(g=>g.id===id)?.label??id;
+const compactGroups = (p:Plan,ids:string[],names:Record<string,string>) => groupDescription({
+  status:"FEASIBLE",assignments:[],weekly_off:[],
+  group_labels:Object.fromEntries(p.groups.map(g=>[g.id,g.label??g.id])),
+  report_metadata:{classes:Object.entries(names).map(([id,name],display_order)=>({id,name,display_order})),
+    groups:p.groups,calendar:[],periods:{},teachers:[]}
+},ids);
 const activityName = (p:Plan,a:Activity) => a.label ?? (a.kind==="class"?subjectName(p,a.subject):a.kind==="holiday_duty"?a.id.replace("holiday:",""):kindLabels[a.kind]);
 
 function Check({ label,checked,onChange,disabled }: {label:string;checked:boolean;onChange:(v:boolean)=>void;disabled?:boolean}) {
@@ -30,11 +36,11 @@ function WindowField({value,onChange}: {value:number[];onChange:(v:number[])=>vo
     <label className="text-xs">End <input className={field} type="time" value={clock(value[1])} onChange={e=>{if(e.target.value)onChange([value[0],toMinutes(e.target.value)]);}}/></label></div>;
 }
 function TeacherPick({p,a,names,edit}: {p:Plan;a:Activity;names:Record<string,string>;edit:Props["edit"]}) {
-  const eligible=p.teachers.filter(t=>t.active&&(!a.gender||t.gender===a.gender)&&(a.kind==="class"||t.roles.includes(a.kind))&&(!(a.kind==="class"||a.mode==="teach")||!!a.subject&&t.subjects.includes(a.subject)));
+  const eligible=p.teachers.filter(t=>t.active&&(!a.gender||t.gender===a.gender)&&(a.kind==="class"||t.roles.includes(a.kind))&&(!(a.kind==="class"&&a.mode!=="supervise"||a.mode==="teach")||!!a.subject&&t.subjects.includes(a.subject)));
   const update=(ids?:string[])=>edit(q=>{q.activities.find(x=>x.id===a.id)!.eligible_teachers=ids;releaseLocks(q,[a.id]);});
-  return <div className="space-y-2"><Check label="Let engine choose any eligible teacher" checked={a.eligible_teachers===undefined} onChange={on=>update(on?undefined:eligible.map(t=>t.id))}/>
-    {a.eligible_teachers!==undefined&&<Pick label="Allowed teachers" items={eligible.map(t=>({id:t.id,name:names[t.id]??t.id}))} value={a.eligible_teachers} onChange={update}/>}
-    <p className="text-xs text-muted-foreground">{eligible.filter(t=>!a.eligible_teachers||a.eligible_teachers.includes(t.id)).length} eligible staff before time and workload checks.</p></div>;
+  return <div className="space-y-2"><Check label={a.grade_pool?"Let engine choose from grade-qualified staff":"Let engine choose any eligible teacher"} checked={a.eligible_teachers===undefined} onChange={on=>update(on?undefined:eligible.filter(t=>!a.grade_pool||a.grade_pool.includes(t.id)).map(t=>t.id))}/>
+    {a.eligible_teachers!==undefined&&<Pick label="Allowed teachers" items={eligible.map(t=>({id:t.id,name:(names[t.id]??t.id)+(a.grade_preferred&&!a.grade_preferred.includes(t.id)?" · grade exception":"")}))} value={a.eligible_teachers} onChange={update}/>}
+    <p className="text-xs text-muted-foreground">{eligible.filter(t=>!activityTeacherPool(a)||activityTeacherPool(a)!.includes(t.id)).length} eligible staff before time and workload checks.</p></div>;
 }
 function Staff({plan:p,edit,teacherNames}:Props) {
   const [search,setSearch]=useState("");
@@ -67,18 +73,24 @@ function Curriculum({plan:p,edit,teacherNames,classNames}:Props) {
   const groups=p.groups.filter(g=>g.class_id===cid);
   const rows=p.activities.filter(a=>a.kind==="class"&&a.groups?.some(id=>groups.some(g=>g.id===id)));
   const patch=(id:string,fn:(a:Activity)=>void)=>edit(q=>{fn(q.activities.find(a=>a.id===id)!);releaseLocks(q,[id]);});
-  return <div className="space-y-4"><div><h2 className="font-semibold text-lg">Class curriculum & practicals</h2><p className="text-sm text-muted-foreground">Review weekly period ranges. Group students by true, non-overlapping elective or practical batches when needed; combine classes only when they attend the same lesson together.</p></div>
+  return <div className="space-y-4"><div><h2 className="font-semibold text-lg">Class curriculum & practicals</h2><p className="text-sm text-muted-foreground">Review the exact weekly periods and daily core subjects. Whole-class lessons include boys and girls together; groups are only used for practicals, electives and residential supervision.</p></div>
     <label className="text-sm">Class <select className={field} value={cid} onChange={e=>{setClassId(e.target.value);setGroupNames("");}}>{Object.entries(classNames).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
-    <div className={panel}><h3 className="font-medium text-sm">Student groups</h3><p className="text-sm">{groups.map(g=>g.label??g.id).join(" · ")}</p>
+    <div className={panel}><h3 className="font-medium text-sm">Student groups</h3><p className="text-sm">{classNames[cid]} · whole class (boys and girls together)</p>
       <details><summary className="cursor-pointer text-sm">Split into elective / practical batches</summary><p className="text-xs text-muted-foreground my-2">Each existing group is partitioned into the named batches; all lesson and supervision references expand automatically. Then select the correct groups on each subject row. Only split once unless you need another subdivision.</p>
         <div className="flex flex-wrap gap-2"><input className={field+" flex-1"} aria-label="Batch names separated by commas" value={groupNames} placeholder="Batch A, Batch B" onChange={e=>setGroupNames(e.target.value)}/><Button variant="outline" disabled={!cid||!groupNames.trim()} onClick={()=>{edit(q=>splitEntireClass(q,cid,groupNames.split(",")));setGroupNames("");}}>Create batches</Button></div></details>
     </div>
-    {rows.map(a=><div className={panel} key={a.id}><div className="flex flex-wrap justify-between items-center gap-2"><h3 className="font-semibold">{subjectName(p,a.subject)}</h3><div className="flex gap-2"><Button size="sm" variant="outline" onClick={()=>edit(q=>{q.activities.push({...structuredClone(a),id:nextId(q,"class:custom")});})}>Duplicate for split</Button><Button size="sm" variant="ghost" onClick={()=>edit(q=>removeActivities(q,[a.id]))}>Remove</Button></div></div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{([["min_count","Minimum"],["target_count","Target"],["max_count","Maximum"],["block_periods","Consecutive block"]] as const).map(([k,label])=><label key={k} className="text-xs">{label}<input className={field+" w-full block mt-1"} type="number" min={k==="block_periods"?1:0} max={k==="block_periods"?3:56} value={a[k]??(k==="block_periods"?1:a.min_count)} onChange={e=>patch(a.id,x=>{x[k]=Number(e.target.value);})}/></label>)}</div>
-      <p className="text-xs text-muted-foreground">{a.groups?.map(id=>groupName(p,id)).join(", ")||"No groups"}</p>
+    {rows.map(a=><div className={panel} key={a.id}><div className="flex flex-wrap justify-between items-center gap-2"><h3 className="font-semibold">{a.label??subjectName(p,a.subject)}</h3><div className="flex gap-2"><Button size="sm" variant="outline" onClick={()=>edit(q=>{q.activities.push({...structuredClone(a),id:nextId(q,"class:custom")});})}>Duplicate for split</Button><Button size="sm" variant="ghost" onClick={()=>edit(q=>removeActivities(q,[a.id]))}>Remove</Button></div></div>
+      {p.planning_mode==="routine"&&p.policy?.educational_quality?<div className="space-y-2">
+        <div className="grid grid-cols-2 gap-2"><label className="text-xs">Weekly periods (exact)<input className={field+" w-full block mt-1"} type="number" min={1} max={48} value={a.min_count} onChange={e=>patch(a.id,x=>{x.min_count=x.target_count=x.max_count=Number(e.target.value);})}/></label>
+        <label className="text-xs">Consecutive block<input className={field+" w-full block mt-1"} type="number" min={1} max={3} value={a.block_periods??1} onChange={e=>patch(a.id,x=>{x.block_periods=Number(e.target.value);})}/></label></div>
+        <Check label="Same daily period (core subject)" checked={!!a.core_daily} onChange={on=>patch(a.id,x=>{x.core_daily=on;if(!on)delete x.fixed_period;})}/>
+        {a.core_daily&&<label className="text-xs">Fixed slot <select className={field} value={a.fixed_period??""} onChange={e=>patch(a.id,x=>{x.fixed_period=e.target.value?Number(e.target.value):undefined;})}><option value="">Smart engine selects</option>{Array.from({length:8},(_,i)=><option key={i} value={i+1}>P{i+1}</option>)}</select></label>}
+        <details><summary className="cursor-pointer text-xs">Practical room / equipment</summary><label className="text-xs">Shared room (optional) <input className={field} value={a.room??""} placeholder="e.g. Physics lab" onChange={e=>patch(a.id,x=>{x.room=e.target.value||undefined;})}/></label>{a.parallel_key&&<p className="text-xs">Rotating practical: synchronized with the other batch.</p>}</details>
+      </div>:<div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{([["min_count","Minimum"],["target_count","Target"],["max_count","Maximum"],["block_periods","Consecutive block"]] as const).map(([k,label])=><label key={k} className="text-xs">{label}<input className={field+" w-full block mt-1"} type="number" min={k==="block_periods"?1:0} max={k==="block_periods"?3:56} value={a[k]??(k==="block_periods"?1:a.min_count)} onChange={e=>patch(a.id,x=>{x[k]=Number(e.target.value);})}/></label>)}</div>}
+      <p className="text-xs text-muted-foreground">{compactGroups(p,a.groups??[],classNames)||"No groups"}</p>
       <GroupPick p={p} ids={a.groups??[]} filter={g=>g.class_id===cid||!!a.groups?.includes(g.id)} onChange={ids=>patch(a.id,x=>{x.groups=ids;})}/>
       <details><summary className="cursor-pointer text-sm">Teacher restrictions / combined class</summary><div className="mt-2 space-y-3"><TeacherPick p={p} a={a} names={teacherNames} edit={edit}/>
-        <div className="flex flex-wrap items-center gap-2"><select className={field+" flex-1"} aria-label="Combine with same subject lesson" value={merge[a.id]??""} onChange={e=>setMerge(m=>({...m,[a.id]:e.target.value}))}><option value="">Combine with another lesson…</option>{p.activities.filter(b=>b.kind==="class"&&b.id!==a.id&&b.subject===a.subject).map(b=><option key={b.id} value={b.id}>{b.groups?.map(id=>groupName(p,id)).join(", ")}</option>)}</select>
+        <div className="flex flex-wrap items-center gap-2"><select className={field+" flex-1"} aria-label="Combine with same subject lesson" value={merge[a.id]??""} onChange={e=>setMerge(m=>({...m,[a.id]:e.target.value}))}><option value="">Combine with another lesson…</option>{p.activities.filter(b=>b.kind==="class"&&b.id!==a.id&&b.subject===a.subject).map(b=><option key={b.id} value={b.id}>{compactGroups(p,b.groups??[],classNames)}</option>)}</select>
           <Button size="sm" variant="outline" disabled={!merge[a.id]} onClick={()=>edit(q=>mergeClassLessons(q,a.id,merge[a.id]))}>Combine</Button></div></div></details></div>)}
     <div className="flex items-center flex-wrap gap-2"><select className={field} aria-label="New lesson subject" value={newSubject} onChange={e=>setNewSubject(e.target.value)}><option value="">Select a subject</option>{p.subjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>
       <Button variant="outline" disabled={!newSubject||!groups.length} onClick={()=>edit(q=>{q.activities.push({id:nextId(q,"class:custom"),kind:"class",dates:teachingDates(q),groups:groups.map(g=>g.id),subject:newSubject,min_count:1,max_count:1,target_count:1});})}>Add lesson requirement</Button></div>
@@ -110,7 +122,7 @@ function Activities({plan:p,edit,teacherNames,classNames}:Props) {
         const a=options[0],mode=options.length>1?"smart":a.subject?"teach":"study";
         const allowed=remedialSubjects(p,a.groups??[]);
         const changeChoice=(next:"smart"|"study"|"teach",sub?:string)=>edit(q=>setRemedialChoice(q,c.id,next,sub));
-        return <div className={panel} key={c.id}><div className="flex justify-between gap-2"><h3 className="font-medium">{a.groups?.map(id=>groupName(p,id)).join(", ")}</h3><Button size="sm" variant="ghost" onClick={()=>edit(q=>removeActivities(q,c.activities))}>Remove</Button></div>
+        return <div className={panel} key={c.id}><div className="flex justify-between gap-2"><h3 className="font-medium">{compactGroups(p,a.groups??[],classNames)}</h3><Button size="sm" variant="ghost" onClick={()=>edit(q=>removeActivities(q,c.activities))}>Remove</Button></div>
           <WindowField value={a.windows?.[0]??[915,960]} onChange={v=>edit(q=>updateRemedialSession(q,c.id,a.groups??[],v))}/>
           <GroupPick p={p} ids={a.groups??[]} filter={g=>g.class_id===cid||!!a.groups?.includes(g.id)} onChange={ids=>edit(q=>{updateRemedialSession(q,c.id,ids,a.windows?.[0]??[915,960]);setRemedialChoice(q,c.id,mode==="teach"?"smart":mode);})}/>
           <div className="flex gap-2 flex-wrap"><select aria-label="Remedial mode" className={field} value={mode} onChange={e=>changeChoice(e.target.value as typeof mode,allowed[0])}><option value="smart">Smart: teach or study</option><option value="study">Supervised study only</option><option value="teach" disabled={!allowed.length}>Specific subject</option></select>
@@ -121,7 +133,7 @@ function Activities({plan:p,edit,teacherNames,classNames}:Props) {
       <Button variant="outline" disabled={!day||!classGroups.length} onClick={()=>edit(q=>{addRemedialSession(q,day,classGroups.map(g=>g.id),[915,960],"smart");})}>Add remedial session</Button></>}
     {tab==="Evening"&&<><p className="text-sm text-muted-foreground">Every student group needs exactly one evening supervision session per teaching day. Gender-matched staff and workload are checked automatically.</p>
       {p.activities.filter(a=>a.kind==="evening"&&a.dates.includes(day)).map(a=><div className={panel} key={a.id}><div className="flex justify-between gap-2"><h3 className="font-medium capitalize">{a.gender} supervision</h3><Button size="sm" variant="ghost" onClick={()=>edit(q=>removeActivities(q,[a.id]))}>Remove</Button></div>
-        <p className="text-xs">{a.groups?.map(g=>groupName(p,g)).join(", ")}</p>
+        <p className="text-xs">{compactGroups(p,a.groups??[],classNames)}</p>
         <WindowField value={a.windows?.[0]??[1110,1200]} onChange={v=>patch(a.id,x=>{x.windows=[v];})}/>
         <GroupPick p={p} ids={a.groups??[]} filter={g=>g.gender===a.gender} onChange={ids=>patch(a.id,x=>{x.groups=ids;})}/>
         <TeacherPick p={p} a={a} names={teacherNames} edit={edit}/></div>)}
