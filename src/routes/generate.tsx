@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useState } from "react";
@@ -7,11 +7,12 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { Wand2, ShieldCheck, AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
 import { academicYearsQuery, teachersQuery, classesQuery, scheduleVersionsQuery, readScheduleVersion, publishedScheduleQuery } from "@/lib/queries";
-import { prepareSchedulePlan, generateScheduleDraft, publishScheduleDraft, reviewImportedPlan } from "@/lib/scheduling.functions";
+import { prepareSchedulePlan, generateScheduleDraft, generateMonthDraft, publishScheduleDraft, reviewImportedPlan } from "@/lib/scheduling.functions";
 import { nextMonday, refreshGradePools, type Plan, type Assignment, type SolveResult } from "@/lib/schedule-plan";
 import { preflight, teachingDates, refreshSmartRemedial, type PlanIssue } from "@/lib/plan-editor";
-import { ScheduleReport, ScheduleWorkload, ScheduleDownload } from "@/components/ScheduleReport";
+import { ScheduleReport } from "@/components/ScheduleReport";
 import { SubstitutionPanel } from "@/components/SubstitutionPanel";
+import { monthWeeks } from "@/lib/monthly-operations";
 import { ScheduleSetup, field } from "@/components/ScheduleSetup";
 
 export const Route = createFileRoute("/generate")({
@@ -34,6 +35,11 @@ function GeneratePage() {
   const published=useQuery(publishedScheduleQuery(active?.id??null));
   const qc = useQueryClient();
   const prepare = useServerFn(prepareSchedulePlan), generate = useServerFn(generateScheduleDraft), publish = useServerFn(publishScheduleDraft), importPlan = useServerFn(reviewImportedPlan);
+  const generateMonth = useServerFn(generateMonthDraft);
+  const [month,setMonth]=useState(()=>nextMonday().slice(0,7));
+  const [dutyScope,setDutyScope]=useState<"month"|"week">("month");
+  const [monthReviewed,setMonthReviewed]=useState(false);
+  const monthRange=useMemo(()=>{try{return monthWeeks(month);}catch{return null;}},[month]);
   const [allowOffSupervision,setAllowOffSupervision]=useState(false);
   const [yearLabel,setYearLabel]=useState("");
   const [monday,setMonday] = useState(nextMonday);
@@ -52,7 +58,7 @@ function GeneratePage() {
   useEffect(()=>{if(requestedVersion)void openVersion(requestedVersion);},[requestedVersion]);
   const teacherNames = useMemo(()=>Object.fromEntries(teachers.map(t=>[t.id,t.code+" — "+t.full_name])),[teachers]);
   const classNames = useMemo(()=>Object.fromEntries(classes.map(c=>[c.id,c.name])),[classes]);
-  const issues=useMemo(()=>plan?preflight(plan):[],[plan]);
+  const issues=useMemo(()=>plan&&!plan.operations_month?preflight(plan):[],[plan]);
   const issueText=(x:PlanIssue)=>Object.entries(teacherNames).reduce((s,[id,name])=>s.replaceAll(id,name),x.message);
   const edit=(fn:(p:Plan)=>void)=>{
     if(!plan||busy)return;
@@ -69,6 +75,22 @@ function GeneratePage() {
       acceptPlan(out.plan);setRevision(out.revision);setPublishedId(out.publishedId);setWarnings(out.warnings);
       setReview(null);setDirty(true);setStep(mode==="operations"?4:1);
     } catch(e){setFailure(e instanceof Error?e.message:"Plan preparation failed.");}
+    finally{setBusy("");}
+  }
+  async function runMonth(){
+    if(!active||!monthReviewed||!monthRange)return;
+    if(plan&&dirty&&!window.confirm("Replace your unsaved planning changes?"))return;
+    setBusy("Generating and verifying each week of the month. Keep this page open; a full month may take several minutes.");setFailure("");
+    try{
+      const out=await generateMonth({data:{year:active.id,month,allowOffSupervision,reviewed:true}});
+      setDirty(false);
+      await qc.invalidateQueries({queryKey:["schedule-versions"]});
+      // Read the single atomic saved version rather than rebuilding any report.
+      const d=await readScheduleVersion(out.id);
+      acceptPlan(d.snapshot);setRevision(d.master_revision);setPublishedId(d.base_published_id);
+      setReview({id:d.id,status:d.status,result:d.result,start:d.horizon_start,end:d.horizon_end});
+      setStep(5);setMonthReviewed(false);toast.success("Verified monthly draft saved.");
+    }catch(e){setFailure(e instanceof Error?e.message:"Monthly generation failed. Existing schedule unchanged.");}
     finally{setBusy("");}
   }
   async function run() {
@@ -125,9 +147,9 @@ function GeneratePage() {
   }
   const dates=plan?teachingDates(plan):[];
   return <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-5">
-    <header><h1 className="text-3xl font-semibold tracking-tight">Generate schedule</h1><p className="text-muted-foreground mt-1">Generate a recurring timetable, plan weekly duties, and manage daily substitutions.</p></header>
+    <header><h1 className="text-3xl font-semibold tracking-tight">Generate schedule</h1><p className="text-muted-foreground mt-1">Generate a recurring timetable, plan monthly or weekly duties, and manage daily substitutions.</p></header>
     {!active&&<Card className="p-4 space-y-2"><h2 className="font-semibold">Set academic year</h2><p className="text-sm text-muted-foreground">Choose the academic year for the imported school records.</p><input className={field} value={yearLabel} placeholder="YYYY-YY" onChange={e=>setYearLabel(e.target.value)}/><Button disabled={!/^\d{4}-\d{2}$/.test(yearLabel)||!!busy} onClick={async()=>{setBusy("Setting academic year…");try{const {supabase}=await import("@/integrations/supabase/client");const {error}=await supabase.from("academic_years").insert({year_label:yearLabel,is_active:true});if(error)throw error;await qc.invalidateQueries({queryKey:["academic_years"]});}catch(e){setFailure(e instanceof Error?e.message:"Could not set academic year.");}finally{setBusy("");}}}>Set academic year</Button></Card>}
-    <nav aria-label="Scheduling steps" className="flex flex-wrap gap-2">{steps.map((s,i)=><Button key={s} size="sm" variant={step===i?"default":"outline"} aria-current={step===i?"step":undefined} disabled={!!busy||(i>0&&!plan)||(i===5&&!review)||(plan?.planning_mode==="operations"&&i>=1&&i<=3)} onClick={()=>{setStep(i);setFailure("");}}>{i+1}. {s}</Button>)}</nav>
+    <nav aria-label="Scheduling steps" className="flex flex-wrap gap-2">{steps.map((s,i)=><Button key={s} size="sm" variant={step===i?"default":"outline"} aria-current={step===i?"step":undefined} disabled={!!busy||(i>0&&!plan)||(i===5&&!review)||(plan?.planning_mode==="operations"&&i>=1&&(i<=3||!!plan.operations_month&&i===4))} onClick={()=>{setStep(i);setFailure("");}}>{i+1}. {s}</Button>)}</nav>
     {failure&&<Card role="alert" className="p-4 border-destructive text-sm flex gap-2"><AlertTriangle className="h-5 w-5 shrink-0"/>{failure}</Card>}
     {busy&&<Card className="p-4 text-sm" role="status">{busy}</Card>}
     {step===0&&<div className="space-y-4">
@@ -137,12 +159,14 @@ function GeneratePage() {
           <Button disabled={!active||!!busy} onClick={()=>createPlan("routine")}>Prepare regular timetable</Button>
           {published.data?.result.schedule_kind==="routine"||published.data?.routine?<p className="text-sm text-emerald-600">Regular timetable published.</p>:null}
         </Card>
-        <Card id="weekly-duties" className="p-5 space-y-3"><h2 className="font-semibold text-lg">Weekly duties & offs</h2>
+        <Card id="weekly-duties" className="p-5 space-y-3"><h2 className="font-semibold text-lg">Monthly / weekly duties & offs</h2>
           <p className="text-sm text-muted-foreground">Generate MOD, Sunday duty and earned weekly offs. Lesson timings and subjects stay fixed; qualified cover is allocated if needed.</p>
-          <label className="text-sm">Teaching week starts Monday<input className={field+" block mt-1"} type="date" value={monday} onChange={e=>setMonday(e.target.value)}/></label>
+          <div className="flex gap-2"><Button size="sm" variant={dutyScope==="month"?"default":"outline"} disabled={!!busy} onClick={()=>{setDutyScope("month");setMonthReviewed(false);}}>Monthly</Button><Button size="sm" variant={dutyScope==="week"?"default":"outline"} disabled={!!busy} onClick={()=>setDutyScope("week")}>Single week</Button></div>
+          {dutyScope==="month"?<><label className="text-sm">Select month<input className={field+" block mt-1"} type="month" value={month} disabled={!!busy} onChange={e=>{setMonth(e.target.value);setMonthReviewed(false);}}/></label>
+          {monthRange&&<p className="text-xs text-muted-foreground">{monthRange.mondays.length} complete duty weeks · {monthRange.start} – {monthRange.end}. Boundary days are included to keep Sunday duties and earned offs together. Already published boundary weeks are reused.</p>}</>:<label className="text-sm">Teaching week starts Monday<input className={field+" block mt-1"} type="date" value={monday} onChange={e=>setMonday(e.target.value)}/></label>}
           {!(published.data?.result.schedule_kind==="routine"||published.data?.routine)&&<p className="text-sm text-amber-700">Publish the regular timetable first to unlock duties and weekly-off cover.</p>}
-          <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={allowOffSupervision} onChange={e=>setAllowOffSupervision(e.target.checked)} disabled={!!busy}/><span>Allow supervised subject revision only when an earned weekly off cannot be covered by a qualified teacher. Practical labs are excluded. Review every such session before publishing.</span></label>
-          <Button disabled={!active||!!busy||!(published.data?.result.schedule_kind==="routine"||published.data?.routine)} onClick={()=>createPlan("operations")}>Prepare weekly duties</Button>
+          <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={allowOffSupervision} onChange={e=>{setAllowOffSupervision(e.target.checked);setMonthReviewed(false);}} disabled={!!busy}/><span>Allow supervised subject revision only when an earned weekly off cannot be covered by a qualified teacher. Practical labs are excluded. Review every such session before publishing.</span></label>
+          {dutyScope==="month"?<><label className="flex gap-2 text-sm items-start"><input type="checkbox" checked={monthReviewed} disabled={!!busy} onChange={e=>setMonthReviewed(e.target.checked)}/>Approve fixed regular timetable and monthly duty planning inputs.</label><Button disabled={!active||!!busy||!monthReviewed||!monthRange||!(published.data?.result.schedule_kind==="routine"||published.data?.routine)} onClick={runMonth}>Generate monthly draft</Button></>:<Button disabled={!active||!!busy||!(published.data?.result.schedule_kind==="routine"||published.data?.routine)} onClick={()=>createPlan("operations")}>Prepare weekly duties</Button>}
         </Card>
       </div>
       {active&&published.data?.result.schedule_kind==="operations"&&<SubstitutionPanel key={published.data.id} year={active.id} version={published.data} onDraft={id=>{void qc.invalidateQueries({queryKey:["schedule-versions"]});void openVersion(id);}}/>}
@@ -177,7 +201,7 @@ function GeneratePage() {
       <div className="flex justify-between pt-3 border-t"><Button variant="outline" disabled={!!busy} onClick={()=>setStep(n=>plan.planning_mode==="operations"?0:n-1)}><ChevronLeft className="h-4 w-4"/>Back</Button>{step<4&&<Button disabled={!!busy} onClick={()=>setStep(n=>n+1)}>Continue<ChevronRight className="h-4 w-4"/></Button>}</div>
     </Card>}
     {step===5&&review&&<div className="space-y-4"><Card className="p-5 space-y-3">
-      <div className="flex flex-wrap justify-between items-center gap-2"><div><h2 className="font-semibold text-lg flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-emerald-600"/>{review.status==="published"?"Published schedule":review.status==="archived"?"Archived schedule":"Verified draft"}</h2><p className="text-sm text-muted-foreground">{review.result.schedule_kind==="routine"?"Regular Monday–Saturday timetable":review.start+" – "+review.end} · {review.result.status.toLowerCase()}</p></div><ScheduleDownload result={review.result} start={review.start} end={review.end} status={review.status} yearLabel={active?.year_label}/></div>
+      <div className="flex flex-wrap justify-between items-center gap-2"><div><h2 className="font-semibold text-lg flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-emerald-600"/>{review.status==="published"?"Published schedule":review.status==="archived"?"Archived schedule":"Verified draft"}</h2><p className="text-sm text-muted-foreground">{review.result.schedule_kind==="routine"?"Regular Monday–Saturday timetable":(review.result.operations_month?review.result.operations_month+" · ":"")+review.start+" – "+review.end} · {review.result.status.toLowerCase()}</p></div><Button asChild variant="outline"><Link to="/workload" search={{version:review.id}}>Workload & reports</Link></Button></div>
       <div className="flex flex-wrap gap-5 text-sm"><span><strong>{review.result.assignments.length}</strong> assignments</span><span><strong>{review.result.weekly_off.length}</strong> weekly offs</span><span><strong>{review.result.assignments.filter(a=>a.kind==="class").reduce((n,a)=>n+a.period_count,0)}</strong> teaching periods</span></div>
       {review.result.assignments.some(a=>a.replaced_teacher&&a.subject&&a.mode==="supervise")&&<div className="rounded border border-amber-500 p-3 text-sm"><strong>{review.result.assignments.filter(a=>a.replaced_teacher&&a.subject&&a.mode==="supervise").length} supervised revision cover sessions.</strong> These are not specialist teaching. Review the Weekly off & cover tab and arrange any missed subject instruction.</div>}
       {review.result.quality&&<div className="border rounded-lg p-4 space-y-3">
@@ -201,6 +225,6 @@ function GeneratePage() {
       <div className="flex gap-2 flex-wrap">{plan?.planning_mode!=="operations"&&<Button variant="outline" disabled={!!busy} onClick={()=>setStep(4)}>Review / regenerate</Button>}<Button variant="outline" disabled={!!busy} onClick={()=>setStep(0)}>Back to schedule management</Button></div>
       {review.status==="draft"&&<><label className="flex gap-2 text-sm items-start"><input type="checkbox" className="mt-1" disabled={dirty||!!busy} checked={approvePublish} onChange={e=>setApprovePublish(e.target.checked)}/>{review.result.schedule_kind==="routine"?"Approve this regular timetable. Generate weekly duties separately afterward.":"Approve this dated schedule, including duties and any substitutions. The regular timetable remains unchanged."} Previous versions are retained.</label><Button disabled={dirty||!approvePublish||!!busy||(review.result.schedule_kind==="routine"&&!review.result.quality)} onClick={doPublish}>Publish selected draft</Button></>}
     </Card><ScheduleReport result={review.result} onLock={review.status==="draft"&&!busy&&plan?.planning_mode!=="operations"?lock:undefined} onLockOff={review.status==="draft"&&!busy&&plan?.planning_mode!=="operations"?lockOff:undefined}/>
-      <h2 className="font-semibold">Workload & reports</h2><ScheduleWorkload result={review.result}/></div>}
+</div>}
   </div>;
 }

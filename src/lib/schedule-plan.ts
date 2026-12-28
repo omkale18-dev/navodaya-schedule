@@ -1,7 +1,7 @@
 // Shared, dependency-free planning contract. The live master data is authoritative;
 // the template is a proposal which an administrator must review before solving.
 export type Master = {
-  teachers: { id: string; code: string; full_name: string; subject: string; is_active: boolean; designation?: string;
+  teachers: { id: string; code: string; full_name: string; subject: string; is_active: boolean; designation?: string; serial_no?:number|null;
     max_main_periods: number; max_remedial: number; max_evening: number }[];
   classes: { id: string; name: string; group_type: string; display_order: number }[];
   subjects: { id: string; name: string; is_parallel?: boolean }[];
@@ -25,7 +25,7 @@ export type Activity = { id: string; kind: Kind; dates: string[]; min_count: num
   parallel_key?: string; room?: string; practical?: boolean };
 export type Lock = { activity: string; teacher: string; date: string; start: number };
 export type Plan = {
-  planning_mode?: "routine" | "operations"; routine_id?: string;
+  planning_mode?: "routine" | "operations"; routine_id?: string; operations_month?:string; off_supervision_dates?:string[];
   teachers: PlanTeacher[]; subjects: { id: string; name: string; demanding?: boolean }[];
   groups: Group[];
   calendar: { id: string; teaching?: boolean; holiday_duty?: boolean; holiday_team_size?: number; require_mod?: boolean; require_remedial?: boolean }[];
@@ -43,12 +43,12 @@ export type ReportMetadata = {
   calendar: { id: string; teaching?: boolean; holiday_duty?: boolean }[];
   groups: {id:string; class_id:string; band:string; gender?:Group["gender"]; facets?:Record<string,string>}[];
   classes: {id:string; name:string; display_order:number}[];
-  teachers: {id:string; code:string; full_name:string; designation?:string}[];
+  teachers: {id:string; code:string; full_name:string; designation?:string; serial_no?:number|null}[];
   periods: Record<string,number[][]>;
 };
 export type SolveResult = {
   status: "OPTIMAL" | "FEASIBLE" | string;
-  schedule_kind?: "routine" | "operations";
+  schedule_kind?: "routine" | "operations"; operations_month?:string;
   message?: string;
   diagnostics?: string[];
   assignments: Assignment[];
@@ -301,6 +301,8 @@ function uniqueIds(rows: { id: string }[], label: string, max: number) {
 export function validatePlan(raw: unknown, master: Master): Plan {
   must(raw && typeof raw === "object", "Planning JSON must be an object");
   const p = structuredClone(raw) as Plan;
+  // Monthly metadata is assembled only by the trusted server after weekly solves.
+  delete p.operations_month;delete p.off_supervision_dates;
   must(p.planning_mode === undefined || ["routine","operations"].includes(p.planning_mode), "Invalid planning mode");
   const routine = p.planning_mode === "routine";
   if(routine) {

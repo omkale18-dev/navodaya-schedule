@@ -63,7 +63,7 @@ assert.equal(horizon.find(row=>row.id==="t2").counts.class,2);
 assert.equal(horizon.find(row=>row.id==="t4").counts.class,0);
 assert.equal(workloadRows(r,"month","2026-12").find(row=>row.id==="t3").counts.holiday_duty,1);
 assert.equal(workloadRows(r,"month","2027-01").find(row=>row.id==="t3").counts.weekly_off,1);
-assert.deepEqual(workloadBuckets(r,"week").map(b=>b.id),["2026-12-21","2026-12-28"]);
+assert.deepEqual(workloadBuckets(r,"week").map(b=>b.id),["2026-12-27"]);
 assert.equal(workloadRows(r,"month","2027-01").find(row=>row.id==="t1").counts.class,2);
 const old=structuredClone(r); delete old.report_metadata;
 assert.equal(reportClasses(old).length,6);
@@ -71,3 +71,15 @@ assert.deepEqual(assignmentSlots(old,double).map(s=>s.key),["580:655"]);
 assert(buildGrid(old,"class","g5").note.includes("Older saved version"));
 assert.equal(workloadRows(old).find(row=>row.id==="t2").counts.class,2);
 console.log("PASS: historical metadata, split/combined classes, practical blocks, exact clock times, duty and off views, date-scoped workload, old-version fallback");
+const {sessionGrid,reportingWeeks,teacherIds}=await import("../src/lib/schedule-views.ts");
+for(const kind of ["remedial","evening"]){
+ const dates=[date1,date2], matrix=sessionGrid(r,kind,dates);
+ for(const c of reportClasses(r)){
+  const g=buildGrid(r,"class",c.id);
+  for(const [i,d] of dates.entries())assert.equal(matrix.rows.find(x=>x.key===c.id).cells[i],g.rows.find(x=>x.key===d).cells[g.columns.findIndex(x=>x.key===kind)]);
+ }
+}
+assert.equal(reportingWeeks(r).length,1);
+const roster=structuredClone(r);roster.report_metadata.teachers.find(x=>x.id==="t3").serial_no=1;
+assert.equal(teacherIds(roster)[0],"t3");
+console.log("PASS: class grid and separate study matrices use identical cells; imported staff order");

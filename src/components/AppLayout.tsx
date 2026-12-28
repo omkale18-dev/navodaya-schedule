@@ -26,7 +26,7 @@ const nav = [
   { to: "/import", label: "Import", icon: UploadCloud },
   { to: "/generate", label: "Generate", icon: Wand2 },
   { to: "/timetable", label: "Timetable", icon: Calendar },
-  { to: "/operations", label: "Weekly duties & cover", icon: ClipboardList },
+  { to: "/operations", label: "Duties & cover", icon: ClipboardList },
   { to: "/workload", label: "Workload & reports", icon: Activity },
 ];
 

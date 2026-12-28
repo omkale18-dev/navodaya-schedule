@@ -5,16 +5,16 @@ import {Button} from "@/components/ui/button";
 import {suggestSubstitutes,saveSubstitutionDraft} from "@/lib/scheduling.functions";
 import {assignmentKey} from "@/lib/recurring-schedule";
 import type {PublishedSchedule} from "@/lib/schedule-plan";
-import {groupDescription,subjectName,teacherName,timeLabel} from "@/lib/schedule-views";
+import {groupDescription,orderedAssignments,teacherIds,subjectName,teacherName,timeLabel} from "@/lib/schedule-views";
 
 const field="block w-full rounded-md border border-input bg-background px-2 py-2 text-sm";
 export function SubstitutionPanel({year,version,onDraft}:{year:string;version:PublishedSchedule;onDraft:(id:string)=>void}){
   const run=useServerFn(suggestSubstitutes),save=useServerFn(saveSubstitutionDraft);
-  const r=version.result,regular=r.assignments.filter(a=>["class","remedial","evening"].includes(a.kind));
+  const r=version.result,regular=orderedAssignments(r,r.assignments.filter(a=>["class","remedial","evening"].includes(a.kind)));
   const [teacher,setTeacher]=useState(""),[date,setDate]=useState(""),[index,setIndex]=useState("");
   const [candidates,setCandidates]=useState<Awaited<ReturnType<typeof run>>|null>(null);
   const [replacement,setReplacement]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
-  const staff=[...new Set(regular.flatMap(a=>[a.teacher,...(a.replaced_teacher?[a.replaced_teacher]:[])]))].sort((a,b)=>teacherName(r,a).localeCompare(teacherName(r,b)));
+  const staff=teacherIds(r).filter(id=>regular.some(a=>a.teacher===id||a.replaced_teacher===id));
   const dates=[...new Set(regular.filter(a=>(a.teacher===teacher||a.replaced_teacher===teacher)).map(a=>a.date))].sort();
   const lessons=regular.filter(a=>(a.teacher===teacher||a.replaced_teacher===teacher)&&a.date===date),selected=index===""?undefined:lessons[Number(index)];
   const reset=()=>{setCandidates(null);setReplacement("");setError("");};

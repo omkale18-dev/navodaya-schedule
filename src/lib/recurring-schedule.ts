@@ -100,7 +100,7 @@ export function makeOperationalWeek(master:Master, routineId:string, routine:Pla
   if(routine.planning_mode!=="routine" || result.schedule_kind!=="routine") throw Error("Publish a regular timetable first.");
   const {plan: fresh}=makePlan(master,monday); // also validates Monday
   if(previous?.snapshot.planning_mode==="operations" && monday<=previous.snapshot.calendar.map(d=>d.id).sort().at(-1)!)
-    throw Error("Choose a later teaching week. Use substitutions for changes in the current published week.");
+    throw Error("Choose a later teaching week. Use substitutions for changes in the current published duty plan.");
   const anchor=routine.calendar.filter(d=>d.teaching).map(d=>d.id).sort()[0];
   const delta=dayDiff(monday,anchor);
   const p=structuredClone(routine);
@@ -134,7 +134,7 @@ export type AssignmentKey={activity:string;teacher:string;date:string;start:numb
 export const assignmentKey=(a:Assignment):AssignmentKey=>({activity:a.activity,teacher:a.teacher,date:a.date,start:a.start});
 export function findAssignment(result:SolveResult,key:AssignmentKey) {
   const a=result.assignments.find(x=>x.activity===key.activity&&x.teacher===key.teacher&&x.date===key.date&&x.start===key.start);
-  if(!a||!regular(a)) throw Error("Select a regular lesson or study session from the published week.");
+  if(!a||!regular(a)) throw Error("Select a regular lesson or study session from the published duty plan.");
   return a;
 }
 
@@ -153,7 +153,7 @@ function intervals(plan:Plan,a:Assignment):number[][] {
 }
 
 export function replacementCandidates(plan:Plan,result:SolveResult,key:AssignmentKey) {
-  if(plan.planning_mode!=="operations")throw Error("Publish the dated weekly duty plan before making daily substitutions.");
+  if(plan.planning_mode!=="operations")throw Error("Publish the dated duty plan before making daily substitutions.");
   const selected=findAssignment(result,key), activity=plan.activities.find(a=>a.id===selected.activity);
   if(!activity)throw Error("Activity is not part of the approved plan.");
   const intendedMode=activity.mode??(selected.kind==="class"?"teach":"supervise");
@@ -163,7 +163,7 @@ export function replacementCandidates(plan:Plan,result:SolveResult,key:Assignmen
       (intendedMode!=="teach"||!!selected.subject&&t.subjects.includes(selected.subject));
     // A weekly-off revision can be moved to another approved free supervisor,
     // or restored to real teaching by selecting a qualified substitute.
-    const revision=!qualified&&plan.policy?.allow_off_supervision===true&&intendedMode==="teach"&&
+    const revision=!qualified&&(plan.off_supervision_dates?plan.off_supervision_dates.includes(selected.date):plan.policy?.allow_off_supervision===true)&&intendedMode==="teach"&&
       !activity.practical&&!activity.room&&(selected.kind==="class"||selected.kind==="remedial")&&t.roles.includes("remedial")&&
       result.weekly_off.some(o=>o.teacher===(selected.replaced_teacher??selected.teacher)&&o.date===selected.date);
     if(!t.active||t.id===selected.teacher||t.unavailable_dates?.includes(selected.date)||

@@ -5,6 +5,7 @@ import { makePlan, validatePlan, type MasterSnapshot, type Plan, type SolveResul
 
 import { DEFAULT_BELLS, reuseWeek } from "./plan-editor";
 import { makeRoutine, makeOperationalWeek, replacementCandidates, substitute, type AssignmentKey } from "./recurring-schedule";
+import { buildOperationsMonth, monthWeeks } from "./monthly-operations";
 import { nextMonday } from "./schedule-plan";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,14 +44,32 @@ async function publishedRecord(context:AuthContext, year:string, id:string) {
 function canonical(value:unknown):string {
   return JSON.stringify(value,(_key,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 }
-async function operationsFor(context:AuthContext, year:string, master:MasterSnapshot, monday:string) {
+async function operationSources(context:AuthContext, year:string, master:MasterSnapshot) {
   if(!master.published_id)throw Error("Publish the regular timetable before planning duties.");
   const current=await publishedRecord(context,year,master.published_id);
   if(current.revision!==master.revision)throw Error("School records changed. Generate a new regular timetable.");
   const routine=current.snapshot.planning_mode==="routine"?current:
     current.snapshot.planning_mode==="operations"&&current.snapshot.routine_id?await publishedRecord(context,year,current.snapshot.routine_id):null;
   if(!routine || routine.revision!==master.revision || routine.status==="draft")throw Error("Generate and publish a regular timetable first.");
-  return makeOperationalWeek(master.data,routine.id,routine.snapshot,routine.result,monday,current.snapshot.planning_mode==="operations"?current:undefined);
+  return {routine, previous:current.snapshot.planning_mode==="operations"?current:undefined};
+}
+async function operationsFor(context:AuthContext,year:string,master:MasterSnapshot,monday:string){
+ const {routine,previous}=await operationSources(context,year,master);
+ return makeOperationalWeek(master.data,routine.id,routine.snapshot,routine.result,monday,previous);
+}
+function attachMetadata(plan:Plan,result:SolveResult,master:MasterSnapshot["data"]){
+  // Labels are historical display metadata, not optimization inputs.
+    result.group_labels = Object.fromEntries(plan.groups.map(g => [g.id, g.label ?? g.class_id]));
+    result.teacher_labels = Object.fromEntries(master.teachers.filter(t=>plan.teachers.some(p=>p.id===t.id&&p.active)).map(t => [t.id, t.code + " — " + t.full_name]));
+    result.activity_labels = Object.fromEntries(plan.activities.filter(a => a.label).map(a => [a.id, a.label!]));
+    result.subject_labels = Object.fromEntries(master.subjects.map(s => [s.id, s.name]));
+    result.report_metadata = {
+      calendar: plan.calendar.map(({id,teaching,holiday_duty})=>({id,teaching,holiday_duty})),
+      groups: plan.groups.map(({id,class_id,band,gender,facets})=>({id,class_id,band,gender,facets})),
+      classes: master.classes.map(({id,name,display_order})=>({id,name,display_order})),
+      teachers: master.teachers.filter(t=>plan.teachers.some(p=>p.id===t.id&&p.active)).map(({id,code,full_name,designation,serial_no})=>({id,code,full_name,designation,serial_no})),
+      periods: plan.periods ?? DEFAULT_BELLS,
+    };
 }
 export const prepareSchedulePlan = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -131,18 +150,7 @@ export const generateScheduleDraft = createServerFn({ method: "POST" })
       const preferred=new Map(plan.activities.map(a=>[a.id,a.preferred_teacher]));
       for(const a of result.assignments){const t=preferred.get(a.activity);if(t&&a.teacher!==t)a.replaced_teacher=t;}
     }
-    // Labels are historical display metadata, not optimization inputs.
-    result.group_labels = Object.fromEntries(plan.groups.map(g => [g.id, g.label ?? g.class_id]));
-    result.teacher_labels = Object.fromEntries(master.data.teachers.filter(t=>plan.teachers.some(p=>p.id===t.id&&p.active)).map(t => [t.id, t.code + " — " + t.full_name]));
-    result.activity_labels = Object.fromEntries(plan.activities.filter(a => a.label).map(a => [a.id, a.label!]));
-    result.subject_labels = Object.fromEntries(master.data.subjects.map(s => [s.id, s.name]));
-    result.report_metadata = {
-      calendar: plan.calendar.map(({id,teaching,holiday_duty})=>({id,teaching,holiday_duty})),
-      groups: plan.groups.map(({id,class_id,band,gender,facets})=>({id,class_id,band,gender,facets})),
-      classes: master.data.classes.map(({id,name,display_order})=>({id,name,display_order})),
-      teachers: master.data.teachers.filter(t=>plan.teachers.some(p=>p.id===t.id&&p.active)).map(({id,code,full_name,designation})=>({id,code,full_name,designation})),
-      periods: plan.periods ?? DEFAULT_BELLS,
-    };
+    attachMetadata(plan,result,master.data);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: id, error } = await supabaseAdmin.rpc("save_schedule_draft", {
       p_year: data.year, p_actor: context.userId, p_revision: master.revision, p_previous: master.published_id,
@@ -150,6 +158,33 @@ export const generateScheduleDraft = createServerFn({ method: "POST" })
     });
     if (error || !id) throw new Error(error?.message ?? "Could not save the draft. The published schedule is unchanged.");
     return { id, result, message: "Verified draft saved." };
+  });
+
+export const generateMonthDraft=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
+  .inputValidator((raw:unknown)=>{
+    const d=object(raw);if(d.reviewed!==true)throw Error("Review the monthly plan first.");
+    const month=inputText(d.month,7,"month");monthWeeks(month);
+    return {year:uuid(d.year),month,allowOffSupervision:d.allowOffSupervision===true};
+  })
+  .handler(async({data,context})=>{
+    const master=await masterFor(context,data.year);
+    const {routine,previous}=await operationSources(context,data.year,master);
+    const {requestSolve}=await import("./scheduling-transport.server");
+    const {snapshot,result}=await buildOperationsMonth(master.data,routine.id,routine,data.month,previous,data.allowOffSupervision,async candidate=>{
+      const p=validatePlan(candidate,master.data);
+      Object.assign(candidate,p);
+      if(p.policy?.allow_off_supervision===true){
+        const strict=structuredClone(p);delete strict.policy!.allow_off_supervision;
+        const solved=await requestSolve(strict);
+        if(!["UNKNOWN","INFEASIBLE"].includes(solved.status))return solved;
+      }
+      return requestSolve(p);
+    });
+    attachMetadata(snapshot,result,master.data);
+    const {supabaseAdmin}=await import("@/integrations/supabase/client.server");
+    const {data:id,error}=await supabaseAdmin.rpc("save_schedule_draft",{p_year:data.year,p_actor:context.userId,p_revision:master.revision,p_previous:master.published_id,p_snapshot:snapshot as unknown as Json,p_result:result as unknown as Json});
+    if(error||!id)throw Error(error?.message??"Could not save the monthly draft.");
+    return {id};
   });
 
 export const publishScheduleDraft = createServerFn({ method: "POST" })
@@ -196,9 +231,9 @@ function selection(d:Record<string,unknown>):AssignmentKey {
 }
 async function currentOperation(context:AuthContext,year:string,version:string){
   const master=await masterFor(context,year);
-  if(master.published_id!==version)throw Error("Published schedule changed. Reload the current week.");
+  if(master.published_id!==version)throw Error("Published schedule changed. Reload the current duty plan.");
   const saved=await publishedRecord(context,year,version);
-  if(saved.revision!==master.revision || saved.snapshot.planning_mode!=="operations")throw Error("Publish a current weekly duty plan first.");
+  if(saved.revision!==master.revision || saved.snapshot.planning_mode!=="operations")throw Error("Publish a current dated duty plan first.");
   return {master,saved};
 }
 export const suggestSubstitutes=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])

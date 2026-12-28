@@ -6,20 +6,20 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ScheduleDownload, ScheduleReport, ScheduleWorkload } from "./ScheduleReport";
 
-export function SavedScheduleView({ mode }: { mode:"timetable"|"workload" }) {
+export function SavedScheduleView({ mode, initialVersion }: { mode:"timetable"|"workload"; initialVersion?:string }) {
   const {access}=useRouteContext({from:"__root__"});
   const admin=access?.role==="admin";
   const {data:years}=useSuspenseQuery(academicYearsQuery);
   const year=years.find(y=>y.is_active);
   const published=useQuery(publishedScheduleQuery(year?.id??null));
   const versions=useQuery({...scheduleVersionsQuery(year?.id??null),enabled:!!year&&admin});
-  const [selected,setSelected]=useState("");
+  const [selected,setSelected]=useState(initialVersion??"");
   const v=published.data;
-  const drafts=admin?(versions.data??[]).filter(x=>x.status==="draft"):[];
+  const drafts=admin?(versions.data??[]).filter(x=>x.id!==v?.id&&x.id!==v?.routine?.id):[];
   const options=[
-    ...(v?[{id:v.id,label:v.result.schedule_kind==="operations"?"Published dated week · "+v.horizon_start+" – "+v.horizon_end:"Published regular timetable"}]:[]),
+    ...(v?[{id:v.id,label:v.result.schedule_kind==="operations"?"Published dated plan · "+v.horizon_start+" – "+v.horizon_end:"Published regular timetable"}]:[]),
     ...(v?.routine?[{id:v.routine.id,label:"Published regular timetable"}]:[]),
-    ...drafts.map(d=>({id:d.id,label:"Draft · "+new Date(d.created_at).toLocaleString()})),
+    ...drafts.map(d=>({id:d.id,label:d.status+" · "+d.horizon_start+" – "+d.horizon_end+" · "+new Date(d.created_at).toLocaleString()})),
   ];
   const id=options.some(x=>x.id===selected)?selected:options[0]?.id??"";
   const draft=useQuery({queryKey:["schedule-version",id],queryFn:()=>readScheduleVersion(id),enabled:admin&&drafts.some(d=>d.id===id)});
@@ -33,7 +33,7 @@ export function SavedScheduleView({ mode }: { mode:"timetable"|"workload" }) {
     {admin&&versions.isError&&<p className="text-sm text-destructive">Draft history could not be loaded.</p>}
     {!!options.length&&<Card className="p-4 flex flex-wrap items-end gap-3 justify-between"><label className="text-sm">Schedule version
       <select className="block mt-1 p-2 border rounded-md bg-background max-w-full" value={id} onChange={e=>setSelected(e.target.value)}>{options.map(o=><option key={o.id} value={o.id}>{o.label}</option>)}</select>
-      </label>{record&&<ScheduleDownload result={record.result} start={record.horizon_start} end={record.horizon_end} status={status} yearLabel={year?.year_label}/>}</Card>}
+      </label>{record&&mode==="workload"&&<ScheduleDownload result={record.result} start={record.horizon_start} end={record.horizon_end} status={status} yearLabel={year?.year_label}/>}</Card>}
     {draft.isError&&draft.isEnabled&&<p className="text-destructive">Could not open the selected draft.</p>}
     {record?<><div className="flex flex-wrap gap-3 items-center text-sm"><span className="font-medium">{record.result.schedule_kind==="routine"?"Recurring Monday–Saturday":record.horizon_start+" – "+record.horizon_end}</span><span className="border rounded px-2 py-1 uppercase text-xs">{status}</span>{status==="draft"&&<span className="text-amber-700">Admin preview only. Not published for staff.</span>}</div>
       {mode==="timetable"?<ScheduleReport key={record.id} result={record.result}/>:<ScheduleWorkload key={record.id} result={record.result}/>}</>:

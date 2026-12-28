@@ -22,7 +22,7 @@ export const groupName = (r:SolveResult,id:string) => r.group_labels?.[id]??id;
 const unique = <T,>(a:T[])=>[...new Set(a)];
 export const reportDates = (r:SolveResult) => unique([...(r.report_metadata?.calendar.map(d=>d.id)??[]),...r.assignments.map(a=>a.date),...r.weekly_off.flatMap(o=>[o.date,o.duty_date])]).sort();
 export const teachingDates = (r:SolveResult) => unique(r.report_metadata?.calendar.filter(d=>d.teaching).map(d=>d.id)??r.assignments.filter(a=>a.kind==="class").map(a=>a.date)).sort();
-export const teacherIds = (r:SolveResult) => unique([...Object.keys(r.teacher_labels??{}),...Object.keys(r.workload??{}),...(r.report_metadata?.teachers.map(t=>t.id)??[]),...r.assignments.map(a=>a.teacher),...r.weekly_off.map(o=>o.teacher)]).sort((a,b)=>teacherName(r,a).localeCompare(teacherName(r,b),undefined,{numeric:true}));
+export const teacherIds = (r:SolveResult) => unique([...Object.keys(r.teacher_labels??{}),...(r.report_metadata?.teachers.map(t=>t.id)??[]),...r.assignments.map(a=>a.teacher),...r.weekly_off.map(o=>o.teacher)]).sort((a,b)=>(r.report_metadata?.teachers.find(t=>t.id===a)?.serial_no??99999)-(r.report_metadata?.teachers.find(t=>t.id===b)?.serial_no??99999)||teacherName(r,a).localeCompare(teacherName(r,b),undefined,{numeric:true}));
 export function reportClasses(r:SolveResult) {
   const meta=r.report_metadata;
   if(meta) return [...meta.classes].sort((a,b)=>a.display_order-b.display_order||a.name.localeCompare(b.name)).map(c=>({id:c.id,name:c.name,groups:meta.groups.filter(g=>g.class_id===c.id).map(g=>g.id)})).filter(c=>c.groups.length);
@@ -102,9 +102,9 @@ function classText(r:SolveResult,a:Assignment,ids:string[],compact=false){
   return (a.kind==="evening"?"Supervision":subjectName(r,a))+" ("+teacherCode(r,a.teacher)+")"+(a.replaced_teacher?(compact?" for ":" · cover for ")+teacherCode(r,a.replaced_teacher):"")+(compact&&a.period_count>1?" ×"+a.period_count:countLabel(a))+qualifier;
 }
 const teacherText=(r:SolveResult,a:Assignment)=>groupDescription(r,a.groups)+"\n"+subjectName(r,a)+countLabel(a)+(a.replaced_teacher?" · cover for "+teacherCode(r,a.replaced_teacher):"");
-function formatSessions(r:SolveResult,as:Assignment[],kind:"remedial"|"evening",groups?:string[],compact=false) {
-  return as.filter(a=>a.kind===kind).sort((a,b)=>a.start-b.start||a.teacher.localeCompare(b.teacher)).map(a=>
-    timeLabel(a)+(compact?" ":"\n")+(groups?classText(r,a,groups,compact):groupDescription(r,a.groups)+(kind==="remedial"?(compact?" · ":"\n")+subjectName(r,a):""))
+export function formatSessions(r:SolveResult,as:Assignment[],kind:"remedial"|"evening",groups?:string[],compact=false) {
+  return as.filter(a=>a.kind===kind).sort((a,b)=>a.start-b.start||groupDescription(r,a.groups).localeCompare(groupDescription(r,b.groups),undefined,{numeric:true})||teacherName(r,a.teacher).localeCompare(teacherName(r,b.teacher))).map(a=>
+    timeLabel(a)+(compact?" ":"\n")+(groups?classText(r,a,groups,compact):groupDescription(r,a.groups)+(kind==="remedial"?(compact?" · ":"\n")+subjectName(r,a):"")+(a.replaced_teacher?(compact?" for ":" · cover for ")+teacherCode(r,a.replaced_teacher):""))
   ).join(compact?"\n":"\n\n");
 }
 function duties(r:SolveResult,as:Assignment[],teacher:string,date:string){
@@ -130,13 +130,28 @@ export function buildGrid(r:SolveResult,scope:ReportScope,id:string,compact=fals
   return {title:scope==="class"?cls?.name??id:scope==="teacher"?teacherName(r,id):scheduleDayLabel(r,id),rowLabel:scope==="day"?"Teacher":r.schedule_kind==="routine"?"Day":"Date",columns,rows,
     note:!r.report_metadata?"Older saved version: groups and actual assignment intervals are shown without reconstructing class membership or bell periods.":undefined};
 }
+export function orderedAssignments(r:SolveResult,assignments:Assignment[]=r.assignments){
+  const order=new Map(reportClasses(r).flatMap((c,i)=>c.groups.map(g=>[g,i] as const)));
+  const rank=(a:Assignment)=>Math.min(...a.groups.map(g=>order.get(g)??99999),99999);
+  return [...assignments].sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start||rank(a)-rank(b)||groupDescription(r,a.groups).localeCompare(groupDescription(r,b.groups),undefined,{numeric:true})||assignmentLabel(r,a).localeCompare(assignmentLabel(r,b))||teacherName(r,a.teacher).localeCompare(teacherName(r,b.teacher)));
+}
+export function sessionGrid(r:SolveResult,kind:"remedial"|"evening",dates:string[],compact=false):ReportGrid{
+  return {title:kind==="remedial"?"Remedial & supervised study":"Evening study supervision",rowLabel:"Class",columns:dates.map(d=>({key:d,label:scheduleDayLabel(r,d)})),
+    rows:reportClasses(r).map(c=>({key:c.id,label:c.name,cells:dates.map(d=>formatSessions(r,r.assignments.filter(a=>a.date===d&&a.groups.some(g=>c.groups.includes(g))),kind,c.groups,compact))}))};
+}
+export function reportingWeeks(r:SolveResult){
+  const dates=r.schedule_kind==="routine"?teachingDates(r):reportDates(r);
+  const groups=new Map<string,string[]>();
+  for(const d of dates){const key=r.schedule_kind==="routine"?"routine":weekStart(d);const xs=groups.get(key)??[];xs.push(d);groups.set(key,xs);}
+  return [...groups].map(([id,dates])=>({id,dates,label:id==="routine"?"Regular week":dates[0]+" – "+dates.at(-1)}));
+}
 export function weekStart(date:string){
-  const d=new Date(date+"T00:00:00Z");d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);return d.toISOString().slice(0,10);
+  const d=new Date(date+"T00:00:00Z");d.setUTCDate(d.getUTCDate()-d.getUTCDay());return d.toISOString().slice(0,10);
 }
 export function workloadBuckets(r:SolveResult,scope:WorkloadScope) {
   if(scope==="horizon")return [{id:"horizon",label:"Planning horizon"}];
   const dates=reportDates(r);
-  return unique(dates.map(d=>scope==="week"?weekStart(d):d.slice(0,7))).map(id=>({id,label:scope==="week"?"Week of "+id:id}));
+  return unique(dates.map(d=>scope==="week"?weekStart(d):d.slice(0,7))).map(id=>({id,label:scope==="week"?"Duty week of "+id:id}));
 }
 export function workloadRows(r:SolveResult,scope:WorkloadScope="horizon",bucket="horizon"){
   const matches=(date:string)=>scope==="horizon"||bucket===(scope==="week"?weekStart(date):date.slice(0,7));
@@ -154,8 +169,8 @@ export function workloadRows(r:SolveResult,scope:WorkloadScope="horizon",bucket=
 }
 export function combinedDuties(r:SolveResult){
   return reportDates(r).map(date=>{
-    const as=r.assignments.filter(a=>a.date===date);
-    return {date,mod:as.filter(a=>a.kind==="mod"),holiday:as.filter(a=>a.kind==="holiday_duty"),evening:as.filter(a=>a.kind==="evening"),off:r.weekly_off.filter(o=>o.date===date)};
+    const as=orderedAssignments(r,r.assignments.filter(a=>a.date===date));
+    return {date,mod:as.filter(a=>a.kind==="mod"),holiday:as.filter(a=>a.kind==="holiday_duty"),evening:as.filter(a=>a.kind==="evening"),off:r.weekly_off.filter(o=>o.date===date).sort((a,b)=>teacherName(r,a.teacher).localeCompare(teacherName(r,b.teacher)))};
   });
 }
 

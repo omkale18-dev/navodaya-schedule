@@ -15,7 +15,7 @@ for(const sheet of wb.worksheets){
  assert(sheet.getCell("A1").text.includes("JAWAHAR NAVODAYA"));
  assert(sheet.getCell("A3").text.includes("DRAFT"));
  assert(sheet.pageSetup.printArea);
- if(sheet.name.endsWith("TT")){assert.equal(sheet.pageSetup.fitToPage,false);assert(sheet.pageSetup.scale>=75&&sheet.pageSetup.scale<=100);}else assert.equal(sheet.pageSetup.fitToWidth,1);
+ if(sheet.name.endsWith("TT")||["Remedial","Evening Study"].includes(sheet.name)){assert.equal(sheet.pageSetup.fitToPage,false);assert(sheet.pageSetup.scale>=75&&sheet.pageSetup.scale<=100);}else assert.equal(sheet.pageSetup.fitToWidth,1);
 }
 assert.equal(wb.getWorksheet("Class TT").pageSetup.paperSize,8);
 assert.equal(wb.getWorksheet("MOD Duty").pageSetup.paperSize,9);
@@ -53,3 +53,20 @@ assert.equal(coverSheet.getCell("G5").text,"T1 — Teacher One");
 assert.equal(coverSheet.getCell("H5").text,"Compensatory weekly off");
 assert.equal(coverSheet.getCell("I5").value.toISOString().slice(0,10),holiday);
 console.log("PASS: explicit original/replacement and weekly-off reason in cover register");
+// Multiweek export should not squeeze a month of class/teacher rows onto one
+// page. The month label and all complete-week register records are preserved.
+const monthly=structuredClone(fixture);
+monthly.schedule_kind="operations";monthly.operations_month="2027-01";
+const shift=(d,n)=>new Date(Date.parse(d+"T00:00:00Z")+n*86400000).toISOString().slice(0,10);
+monthly.assignments=Array.from({length:5},(_,i)=>fixture.assignments.map(a=>({...a,activity:i+":"+a.activity,date:shift(a.date,i*7)}))).flat();
+monthly.weekly_off=Array.from({length:5},(_,i)=>fixture.weekly_off.map(o=>({...o,date:shift(o.date,i*7),duty_date:shift(o.duty_date,i*7)}))).flat();
+monthly.report_metadata.calendar=Array.from({length:5},(_,i)=>fixture.report_metadata.calendar.map(d=>({...d,id:shift(d.id,i*7)}))).flat();
+monthly.activity_labels=Object.fromEntries(Array.from({length:5},(_,i)=>[i+":h1","Aravali"]));
+const monthWorkbook=buildScheduleWorkbook(monthly,{...ctx,end:shift(date2,28)});
+assert(monthWorkbook.getWorksheet("Class TT").getCell("A3").text.includes("2027-01 | Full duty weeks"));
+assert.equal(monthWorkbook.getWorksheet("Assignments").rowCount,4+monthly.assignments.length);
+assert.equal(monthWorkbook.getWorksheet("Class TT").getSheetValues().filter(Boolean).map(x=>x[1]).filter(x=>typeof x==="string"&&x.startsWith("VI-A · ")).length,5);
+assert.equal(monthWorkbook.getWorksheet("Remedial").getSheetValues().filter(Boolean).map(x=>x[1]).filter(x=>typeof x==="string"&&x.includes("classes 1–3")).length,5);
+const reopened=new ExcelJS.Workbook();await reopened.xlsx.load(await monthWorkbook.xlsx.writeBuffer());
+assert.equal(reopened.getWorksheet("Weekly Off").rowCount,4+monthly.weekly_off.length+2);
+console.log("PASS: monthly Excel uses separate complete-week pages and preserves all assignment and off records");

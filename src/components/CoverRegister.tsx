@@ -4,7 +4,7 @@ import { coverRows, groupDescription, teacherName, timeLabel, subjectName, assig
 import { Card } from "@/components/ui/card";
 export function CoverRegister({result}:{result:SolveResult}){
   const [teacher,setTeacher]=useState("");
-  const rows=coverRows(result),offs=result.weekly_off;
+  const rows=coverRows(result),offs=[...result.weekly_off].sort((a,b)=>a.date.localeCompare(b.date)||teacherName(result,a.teacher).localeCompare(teacherName(result,b.teacher)));
   const selected=rows.filter(r=>!teacher||r.original===teacher);
   const ids=[...new Set([...offs.map(o=>o.teacher),...rows.map(r=>r.original)])].sort((a,b)=>teacherName(result,a).localeCompare(teacherName(result,b)));
   return <Card className="p-4 space-y-4"><div><h2 className="text-lg font-semibold">Weekly off & substitution register</h2><p className="text-sm text-muted-foreground">{result.schedule_kind==="routine"?"Dated coverage is planned separately after the regular timetable is published.":offs.length+" compensatory offs · "+rows.filter(r=>r.reason==="Compensatory weekly off").length+" covered sessions for weekly offs · "+rows.length+" total changed sessions"}</p></div>

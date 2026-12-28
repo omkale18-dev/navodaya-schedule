@@ -6,7 +6,7 @@ import { Download } from "lucide-react";
 import { downloadBlob } from "@/lib/exporter";
 import { toast } from "sonner";
 import { ScheduleGrids } from "./ScheduleGrids";
-import { workloadBuckets, workloadKinds, workloadRows, teacherName, designation, scheduleDayLabel, groupDescription, subjectName, type WorkloadScope } from "@/lib/schedule-views";
+import { orderedAssignments, workloadBuckets, workloadKinds, workloadRows, teacherName, designation, scheduleDayLabel, groupDescription, subjectName, type WorkloadScope } from "@/lib/schedule-views";
 
 type Filter = "all" | Kind | "weekly_off";
 const kinds: Filter[] = ["all", "class", "remedial", "evening", "mod", "holiday_duty", "weekly_off"];
@@ -24,9 +24,9 @@ function AssignmentDetails({ result, onLock, onLockOff }: ReportProps) {
   const labels = result.teacher_labels ?? {};
   const groups = result.group_labels ?? {};
   const allDays = [...new Set([...result.assignments.map(a => a.date), ...result.weekly_off.map(o => o.date)])].sort();
-  const filtered = useMemo(() => result.assignments.filter(a =>
+  const filtered = useMemo(() => orderedAssignments(result,result.assignments.filter(a =>
     (kind === "all" || a.kind === kind) && (!teacher || a.teacher === teacher) &&
-    (!date || a.date === date) && (!group || a.groups.includes(group))), [result, kind, teacher, date, group]);
+    (!date || a.date === date) && (!group || a.groups.includes(group)))), [result, kind, teacher, date, group]);
   const off = result.weekly_off.filter(a => !group && (!teacher || a.teacher === teacher) && (!date || a.date === date));
   const [limit, setLimit] = useState(100);
   const selectClass = "h-9 rounded-md border border-input bg-background px-2 text-sm max-w-full";
@@ -81,8 +81,8 @@ function AssignmentDetails({ result, onLock, onLockOff }: ReportProps) {
 }
 
 export function ScheduleWorkload({ result }: { result: SolveResult }) {
-  const [scope,setScope]=useState<WorkloadScope>("horizon");
-  const [bucket,setBucket]=useState("horizon");
+  const [scope,setScope]=useState<WorkloadScope>(result.operations_month?"month":"horizon");
+  const [bucket,setBucket]=useState(result.operations_month??"horizon");
   const [search,setSearch]=useState("");
   const buckets=useMemo(()=>workloadBuckets(result,scope),[result,scope]);
   const selected=buckets.some(b=>b.id===bucket)?bucket:buckets[0]?.id??"";
