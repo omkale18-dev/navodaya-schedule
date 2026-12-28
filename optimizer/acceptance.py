@@ -15,7 +15,7 @@ from http.server import ThreadingHTTPServer
 from threading import Thread
 from urllib.request import Request, urlopen
 
-from .planner import DEFAULT_PERIODS, build, demanding, result, solve
+from .planner import DEFAULT_PERIODS, build, demanding, result, solve, solve_built
 
 
 def week(d):
@@ -190,6 +190,9 @@ def verify_output(snapshot, out):
         "mod":sum(mods.values()), "holiday_duty":sum(holidays.values()), "weekly_off":len(out["weekly_off"]),
         "max_daily_class_periods":max(map(len,academic.values()),default=0), "max_consecutive":max_run,
         "max_demanding_subjects":max_difficult, "max_offs_per_day":max(by_day.values(),default=0),
+        **({"max_consecutive_demanding_periods":out["quality"]["max_demanding_run"],
+            "max_daily_demanding_periods":out["quality"]["max_daily_demanding"]}
+           if out.get("quality") else {}),
     }
 
 
@@ -197,7 +200,7 @@ def benchmark(snapshot, seconds, name):
     start = time.monotonic()
     model, candidates, offs = build(snapshot)
     after_build = time.monotonic()
-    status, values = model.solve(seconds)
+    status, values = solve_built(snapshot, model, candidates, seconds)
     out = result(snapshot, values, model, candidates, offs, status)
     measurements = {"case":name,"status":status, "build_seconds":round(after_build-start,3),
                     "solve_and_verify_seconds":round(time.monotonic()-after_build,3),

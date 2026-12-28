@@ -7,6 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 import re
+from time import monotonic
 
 from .model import Model
 from .quality import add_quality, audit_quality
@@ -537,9 +538,99 @@ def result(snapshot, values, model, candidates, offs, status):
     return output
 
 
+def solve_built(snapshot, model, candidates, seconds):
+    """Academic-first search, followed by a complete verified model.
+
+    For large regular patterns the academic hard rules can be solved without
+    the many independent residential alternatives. The provisional solution
+    is only a search guide: never return it as a complete schedule. A failed
+    restricted search falls back to the unrestricted original integer model.
+    """
+    if (snapshot.get("planning_mode")!="routine" or not snapshot.get("policy",{}).get("educational_quality")
+        or seconds<20 or not any(a["kind"]!="class" for a in snapshot["activities"])):
+        return model.solve(seconds)
+    started=monotonic()
+    deadline=started+seconds
+    def remaining():
+        return max(0,deadline-monotonic())
+    stages=[]
+    best=None
+    first_feasible=None
+    first_objective=None
+    bound=None
+    hint={}
+    def checkpoint(label, solver_model, status, values, complete=False):
+        nonlocal best,first_feasible,first_objective,bound
+        stats=dict(solver_model.last_solve_stats)
+        stages.append({"stage":label,"status":status,**stats})
+        if complete:
+            if stats.get("best_objective_bound") is not None:
+                bound=stats["best_objective_bound"]
+            if values is not None:
+                errors=model.check(values)
+                if errors:
+                    raise RuntimeError("Invalid staged solution: "+", ".join(errors[:10]))
+                objective=sum(v*c for v,c in zip(values,model.costs))
+                if first_feasible is None:
+                    # The solver may have continued optimizing long after its
+                    # first candidate; report the callback's actual timing.
+                    lag=max(0,stats.get("cp_sat_seconds",0)-(stats.get("first_feasible_seconds") or 0))
+                    first_feasible=max(0,monotonic()-started-lag)
+                    first_objective=stats.get("first_objective") if stats.get("first_objective") is not None else objective
+                if best is None or objective<best[0] or status=="OPTIMAL":
+                    best=(objective,status,values)
+    academic_ids={a["id"] for a in snapshot["activities"] if a["kind"]=="class"}
+    academic={**snapshot,"activities":[a for a in snapshot["activities"] if a["id"] in academic_ids],
+              "choice_sets":[ch for ch in snapshot.get("choice_sets",[]) if set(ch["activities"])<=academic_ids],
+              "locked":[x for x in snapshot.get("locked",[]) if x["activity"] in academic_ids],
+              "locked_weekly_off":[]}
+    if academic_ids:
+        pilot,pilot_candidates,_=build(academic)
+        pilot_budget=min(60,seconds*.38,remaining())
+        if pilot_budget>=1:
+            status,values=pilot.solve(pilot_budget,feasibility_only=True)
+            checkpoint("academic feasibility",pilot,status,values)
+            if values is not None:
+                hint={candidates[c]:values[i] for c,i in pilot_candidates.items() if c in candidates}
+                fixed={i:v for i,v in hint.items() if v==1}
+                # Most residential intervals are outside lessons. Try completing
+                # the exact academic pattern first, without ever publishing it alone.
+                fixed_budget=min(25,remaining()*.4)
+                if fixed_budget>=1:
+                    status,values=model.solve(fixed_budget,hints=hint,fixed=fixed)
+                    checkpoint("complete provisional pattern",model,status,values,True)
+    # A pilot has no authority to impose extra hard restrictions. In particular,
+    # failure to finish a fixed academic pattern says nothing about full feasibility.
+    if best is None and remaining()>=1:
+        budget=max(1,remaining()*.7)
+        status,values=model.solve(budget,hints=hint,feasibility_only=True)
+        checkpoint("unrestricted feasibility",model,status,values,True)
+        if status=="INFEASIBLE":
+            model.last_solve_stats={**model.last_solve_stats,"stages":stages}
+            return status,None
+    # Improve the original combined objective using the complete feasible result
+    # as a warm start. If this search times out, retain the verified incumbent.
+    if remaining()>=1:
+        full_hint=dict(enumerate(best[2])) if best is not None else hint
+        status,values=model.solve(remaining(),hints=full_hint)
+        checkpoint("unrestricted optimization",model,status,values,True)
+        if status=="INFEASIBLE" and best is None:
+            model.last_solve_stats={**model.last_solve_stats,"stages":stages}
+            return status,None
+    model.last_solve_stats={
+        "cp_sat_seconds":round(sum(x.get("cp_sat_seconds",0) for x in stages),3),
+        "first_feasible_seconds":round(first_feasible,3) if first_feasible is not None else None,
+        "first_objective":first_objective,
+        "final_objective":best[0] if best is not None else None,
+        "best_objective_bound":bound,
+        "stages":stages,
+    }
+    return (best[1],best[2]) if best is not None else ("UNKNOWN",None)
+
+
 def solve(snapshot, seconds=30):
     model, candidates, offs = build(snapshot)
     if definite_shortages(snapshot,candidates,offs):
         return result(snapshot,None,model,candidates,offs,"INFEASIBLE")
-    status, values = model.solve(seconds)
+    status, values = solve_built(snapshot, model, candidates, seconds)
     return result(snapshot, values, model, candidates, offs, status)

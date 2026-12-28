@@ -62,7 +62,12 @@ class Model:
                 errors.append(label)
         return errors
 
-    def solve(self, seconds=30):
+    def solve(self, seconds=30, *, feasibility_only=False, hints=None, fixed=None):
+        """Solve the same integer model with optional search hints/fixed pilot choices.
+
+        Fixed choices are used only during a provisional phase. The caller must
+        not interpret the restricted optimum as a global optimum.
+        """
         from ortools.sat.python import cp_model
         model = cp_model.CpModel()
         variables = [model.new_bool_var(name) if (lo,hi)==(0,1) else model.new_int_var(lo, hi, name)
@@ -90,10 +95,18 @@ class Model:
                 model.add(expr >= lo)
             elif hi is not None:
                 model.add(expr <= hi)
-        model.minimize(sum(v * c for v, c in zip(variables, self.costs) if c))
+        for i,value in (fixed or {}).items():
+            model.add(variables[i]==value)
+        for i,value in (hints or {}).items():
+            model.add_hint(variables[i],value)
+        priced=[(v,c) for v,c in zip(variables,self.costs) if c]
+        if not feasibility_only:
+            model.minimize(sum(v*c for v,c in priced))
         solver = cp_model.CpSolver()
         solver.parameters.max_time_in_seconds = seconds
         solver.parameters.num_search_workers = 4
+        if feasibility_only:
+            solver.parameters.stop_after_first_solution = True
         class FirstSolution(cp_model.CpSolverSolutionCallback):
             def __init__(self):
                 super().__init__()
@@ -103,17 +116,20 @@ class Model:
             def on_solution_callback(self):
                 if self.first_seconds is None:
                     self.first_seconds = self.wall_time
-                    self.first_objective = self.objective_value
+                    self.first_objective = sum(self.value(v)*c for v,c in priced) if feasibility_only else self.objective_value
 
         observer = FirstSolution()
         status = solver.solve(model, observer)
         name = solver.status_name(status)
+        feasible=status in (cp_model.OPTIMAL,cp_model.FEASIBLE)
+        if feasible and (feasibility_only or fixed):
+            name="FEASIBLE"
         self.last_solve_stats = {
             "cp_sat_seconds": round(solver.wall_time,3),
             "first_feasible_seconds": round(observer.first_seconds,3) if observer.first_seconds is not None else None,
             "first_objective":observer.first_objective,
-            "final_objective":solver.objective_value if status in (cp_model.OPTIMAL,cp_model.FEASIBLE) else None,
-            "best_objective_bound":solver.best_objective_bound,
+            "final_objective":sum(solver.value(v)*c for v,c in priced) if feasible else None,
+            "best_objective_bound":None if feasibility_only or fixed else solver.best_objective_bound,
         }
         if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             return name, None

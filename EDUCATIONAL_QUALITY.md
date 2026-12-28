@@ -15,3 +15,16 @@ Prepare a fresh regular timetable from current school records. Existing reviewed
 ## Verification
 
 Run the existing unit/app tests and the new educational-quality school acceptance job. A draft is not publishable until a revised solver returns a verified result. Feasible is not necessarily globally optimal. A timed-out solution search does not prove that a schedule is impossible. Do not relax mandatory rules to produce a timetable. Verify the actual school data and lab/teacher exceptions before publication.
+
+
+## Search and timeout behavior
+
+For a regular timetable the solver first seeks an academic pattern using exact
+curriculum, lead-teacher, core-slot, room, workload and student-route constraints.
+It then tries to complete the same pattern with remedial and evening sessions.
+The completed result is checked against the original full integer model before
+being used as a warm start for unrestricted combined-objective optimization.
+If the provisional pattern cannot be completed, the unrestricted model is tried;
+an academic-only or otherwise incomplete pattern is never returned as a draft.
+A later optimization timeout retains the best already verified complete schedule.
+The original solve budget and all approved hard rules remain in place.

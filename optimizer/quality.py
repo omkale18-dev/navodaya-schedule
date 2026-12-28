@@ -114,6 +114,30 @@ def add_quality(snapshot, model, candidates, periods):
                 model.add([(i,1),(flag,-1)],hi=0,label=f"lead teacher {cid}/{sid}")
             model.add([(flag,1)]+[(i,-1) for i in indices],hi=0,label=f"active lead {cid}/{sid}")
         model.count(flags,hi=1,label=f"one regular teacher {cid}/{sid}")
+    # Explicitly link the selected lead to each exact activity's full weekly
+    # duration. These redundant equations let the solver propagate teacher
+    # capacity before filling hundreds of individual period decisions.
+    weekly_lead_load=defaultdict(list)
+    for a in activities.values():
+        if a["kind"]!="class" or not a.get("subject") or a["min_count"]!=a["max_count"]:
+            continue
+        cids=sorted({groups[g]["class_id"] for g in a["groups"]})
+        if not cids:
+            continue
+        cid,sid=cids[0],a["subject"]
+        units_by_teacher=defaultdict(list)
+        for c,i in by_activity[a["id"]]:
+            units_by_teacher[c.teacher].append((i,len(c.periods)))
+        for tid in leads[cid,sid]:
+            flag=lead_flags[cid,sid,tid]
+            model.add(units_by_teacher[tid]+[(flag,-a["min_count"])],0,0,
+                      label=f"exact lead load {a['id']}/{tid}")
+            weekly_lead_load[tid].append((flag,a["min_count"]))
+    for t in snapshot["teachers"]:
+        if t["id"] in weekly_lead_load:
+            cap=min(t.get("max_main_weekly",len(days)*snapshot["policy"].get("max_main_daily",6)),
+                    len(days)*snapshot["policy"].get("max_main_daily",6))
+            model.add(weekly_lead_load[t["id"]],hi=cap,label=f"weekly lead capacity {t['id']}")
     # Limit repetitions across all activities of one subject, including electives
     # and theory/practical. Explicit 3-period blocks remain possible if reviewed.
     for (g,d,sid), terms in subject_day.items():
@@ -121,6 +145,7 @@ def add_quality(snapshot, model, candidates, periods):
         maximum=max(2,max(blocks,default=1))
         model.add(terms.items(),hi=maximum,label=f"student daily subject cap {g}/{sid}/{d}")
     parallel=defaultdict(list)
+    core_resources=defaultdict(list)
     for a in activities.values():
         if a["kind"]!="class":
             continue
@@ -128,17 +153,44 @@ def add_quality(snapshot, model, candidates, periods):
         if a.get("parallel_key"):
             parallel[a["parallel_key"]].append(aid)
         if a.get("core_daily") and entries:
-            # Exactly one anchoring time shared by all teaching days.
+            # Choose a teacher and clock interval together, once for the entire
+            # week. Each option directly implies the six daily assignments.
+            # This is equivalent to one lead plus an independently chosen slot,
+            # but exposes the recurring teacher conflicts before day-by-day search.
             starts=sorted({c.start for c,_ in entries})
             if a.get("fixed_period") is not None:
                 grid=periods[groups[a["groups"][0]]["band"]]
                 k=a["fixed_period"]-1
                 starts=[grid[k][0]] if 0<=k<len(grid) else []
-            anchors=[model.var(f"core-slot/{aid}/{start}") for start in starts]
-            model.count(anchors,1,1,label=f"daily core anchor {aid}")
-            for start,flag in zip(starts,anchors):
+            # A subjectless supervised study has no permanent subject teacher;
+            # retain its slot-only interpretation rather than adding continuity.
+            if not a.get("subject"):
+                anchors=[model.var(f"core-slot/{aid}/{start}") for start in starts]
+                model.count(anchors,1,1,label=f"daily core anchor {aid}")
+                for start,flag in zip(starts,anchors):
+                    for d in allowed:
+                        model.add([(i,1) for c,i in entries if c.date==d and c.start==start]+[(flag,-1)],lo=0,label=f"core same slot {aid}/{d}")
+                continue
+            options=defaultdict(dict)
+            for c,i in entries:
+                if c.start in starts:
+                    options[c.teacher,c.start,c.end][c.date]=i
+            anchors=[]
+            for (tid,start,end),dated in options.items():
+                if not all(d in dated for d in allowed):
+                    continue
+                flag=model.var(f"core-placement/{aid}/{tid}/{start}")
+                anchors.append(flag)
                 for d in allowed:
-                    model.add([(i,1) for c,i in entries if c.date==d and c.start==start]+[(flag,-1)],lo=0,label=f"core same slot {aid}/{d}")
+                    model.add([(flag,1),(dated[d],-1)],hi=0,label=f"core same slot {aid}/{d}")
+                    core_resources["teacher",tid,d].append((start,end,flag))
+                    for g in a["groups"]:
+                        core_resources["student",g,d].append((start,end,flag))
+                for cid in {groups[g]["class_id"] for g in a["groups"]}:
+                    lead=lead_flags.get((cid,a.get("subject"),tid))
+                    if lead is not None:
+                        model.add([(flag,1),(lead,-1)],hi=0,label=f"core lead {aid}")
+            model.count(anchors,1,1,label=f"daily core anchor {aid}")
         # A 2-period theory requirement must not be clustered into a single day.
         # Larger subjects use at least ceil(n/2) days, and we prefer fuller spread.
         if not a.get("core_daily") and a.get("min_count",0)>0 and entries:
@@ -155,6 +207,10 @@ def add_quality(snapshot, model, candidates, periods):
                 for i in indices:
                     model.add([(i,1),(flag,-1)],hi=0,label="subject day")
             model.count(flags,lo=minimum,label=f"minimum teaching days {aid}")
+    for key,rows in core_resources.items():
+        edges=sorted({x for start,end,_ in rows for x in (start,end)})
+        for start,end in zip(edges,edges[1:]):
+            model.count({i for s,e,i in rows if s<end and start<e},hi=1,label=f"core overlap {key}")
     for key,aids in parallel.items():
         base=aids[0]
         for other in aids[1:]:
@@ -166,6 +222,7 @@ def add_quality(snapshot, model, candidates, periods):
     # Smart remedial: no more than one teaching session per group per day;
     # rotate subject support instead of making every session a compulsory lecture.
     # Explicit administrator-selected teaching-only sessions are not smart options.
+    remedial_lead_terms=defaultdict(Counter)
     for (g,d), entries in remedial.items():
         teach=[i for i,(sid,tid,mode,c) in entries.items() if mode=="teach"]
         model.count(teach,hi=1,label=f"one smart remedial lesson daily {g}/{d}")
@@ -180,8 +237,12 @@ def add_quality(snapshot, model, candidates, periods):
             cid=groups[g]["class_id"]
             flag=lead_flags.get((cid,sid,tid))
             if flag is not None:
-                mismatch=model.var(f"remedial-lead/{g}/{i}",cost=4)
-                model.add([(i,1),(flag,-1),(mismatch,-1)],hi=0,label="remedial class teacher preference")
+                remedial_lead_terms[flag][i]+=1
+    for flag,terms in remedial_lead_terms.items():
+        maximum=sum(terms.values())
+        mismatch=model.var(f"remedial-lead/{flag}",0,maximum,4)
+        model.add(list(terms.items())+[(flag,-maximum),(mismatch,-1)],hi=0,
+                  label="remedial class teacher preference")
     for ids in signatures.values():
         g=ids[0]
         rows=[(i,sid,mode) for (gid,d),entries in remedial.items() if gid==g for i,(sid,_,mode,_) in entries.items()]

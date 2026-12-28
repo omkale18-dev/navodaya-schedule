@@ -1,7 +1,9 @@
 import copy
 import unittest
-from optimizer.planner import build, result, demanding
-from test_planner import solve_model, activity, MON, TUE
+from optimizer.planner import build, result, demanding, solve_built
+from optimizer.model import Model
+from unittest.mock import patch
+from test_planner import solve_model, activity, MON, TUE, HAS_CP_SAT
 
 def run(s):
     m,c,o=build(s)
@@ -84,3 +86,62 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(len([a for a in out["assignments"] if a["activity"]=="study"]),1)
         for name in ["Handicraft","Skill/IT","Yoga","Library","Counseling","WE"]:
             self.assertFalse(demanding(name))
+
+
+    def test_combined_class_lead_load_counted_once(self):
+        s=base()
+        s["groups"].append({"id":"another","class_id":"VI-B","band":"junior"})
+        s["activities"][0]["groups"].append("another")
+        s["activities"][0]["eligible_teachers"]=["t1"]
+        s["teachers"][0]["max_main_weekly"]=2
+        out=run(s)
+        self.assertIn(out["status"],("FEASIBLE","OPTIMAL"))
+        self.assertEqual(len(out["assignments"]),2)
+        self.assertEqual(out["workload"]["t1"]["class"],2)
+
+    def test_subjectless_core_does_not_invent_permanent_teacher(self):
+        s=base()
+        s["activities"]=[activity("study","class",[MON,TUE],2,2,target_count=2,
+                                  mode="supervise",core_daily=True,groups=["g"])]
+        s["locked"]=[{"activity":"study","teacher":"t1","date":MON,"start":460},
+                     {"activity":"study","teacher":"t2","date":TUE,"start":460}]
+        self.assertIn(run(s)["status"],("FEASIBLE","OPTIMAL"))
+
+    @unittest.skipUnless(HAS_CP_SAT,"Requires production CP-SAT")
+    def test_staged_search_falls_back_if_fixed_pattern_fails(self):
+        s=base()
+        s["activities"].append(activity("remedial","remedial",[MON],1,1,target_count=1,
+                                       mode="teach",subject="m",groups=["g"],windows=[[915,960]]))
+        m,c,o=build(s)
+        original=Model.solve
+        def simulate_restricted_failure(model,seconds=30,**kwargs):
+            if kwargs.get("fixed"):
+                model.last_solve_stats={}
+                return "INFEASIBLE",None
+            return original(model,seconds,**kwargs)
+        with patch.object(Model,"solve",simulate_restricted_failure):
+            status,values=solve_built(s,m,c,20)
+        self.assertIn(status,("FEASIBLE","OPTIMAL"))
+        self.assertEqual(m.check(values),[])
+        self.assertEqual(len(result(s,values,m,c,o,status)["assignments"]),3)
+        self.assertEqual(m.last_solve_stats["stages"][1]["status"],"INFEASIBLE")
+        self.assertTrue(any(x["stage"]=="unrestricted feasibility" for x in m.last_solve_stats["stages"]))
+
+    @unittest.skipUnless(HAS_CP_SAT,"Requires production CP-SAT")
+    def test_staged_search_keeps_complete_incumbent_on_timeout(self):
+        s=base()
+        s["activities"].append(activity("remedial","remedial",[MON],1,1,target_count=1,
+                                       mode="teach",subject="m",groups=["g"],windows=[[915,960]]))
+        m,c,o=build(s)
+        original=Model.solve
+        def simulate_final_timeout(model,seconds=30,**kwargs):
+            if model is m and not kwargs.get("fixed") and not kwargs.get("feasibility_only"):
+                model.last_solve_stats={}
+                return "UNKNOWN",None
+            return original(model,seconds,**kwargs)
+        with patch.object(Model,"solve",simulate_final_timeout):
+            status,values=solve_built(s,m,c,20)
+        self.assertEqual(status,"FEASIBLE")
+        self.assertEqual(m.check(values),[])
+        self.assertEqual(len(result(s,values,m,c,o,status)["assignments"]),3)
+        self.assertEqual(m.last_solve_stats["stages"][-1]["status"],"UNKNOWN")
