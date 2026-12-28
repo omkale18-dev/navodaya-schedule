@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useState } from "react";
@@ -10,7 +10,7 @@ import { academicYearsQuery, teachersQuery, classesQuery, scheduleVersionsQuery,
 import { prepareSchedulePlan, generateScheduleDraft, generateMonthDraft, publishScheduleDraft, reviewImportedPlan } from "@/lib/scheduling.functions";
 import { nextMonday, refreshGradePools, type Plan, type Assignment, type SolveResult } from "@/lib/schedule-plan";
 import { preflight, teachingDates, refreshSmartRemedial, type PlanIssue } from "@/lib/plan-editor";
-import { ScheduleReport } from "@/components/ScheduleReport";
+import { ScheduleReport, ScheduleDownload } from "@/components/ScheduleReport";
 import { SubstitutionPanel } from "@/components/SubstitutionPanel";
 import { monthWeeks } from "@/lib/monthly-operations";
 import { ScheduleSetup, field } from "@/components/ScheduleSetup";
@@ -201,7 +201,7 @@ function GeneratePage() {
       <div className="flex justify-between pt-3 border-t"><Button variant="outline" disabled={!!busy} onClick={()=>setStep(n=>plan.planning_mode==="operations"?0:n-1)}><ChevronLeft className="h-4 w-4"/>Back</Button>{step<4&&<Button disabled={!!busy} onClick={()=>setStep(n=>n+1)}>Continue<ChevronRight className="h-4 w-4"/></Button>}</div>
     </Card>}
     {step===5&&review&&<div className="space-y-4"><Card className="p-5 space-y-3">
-      <div className="flex flex-wrap justify-between items-center gap-2"><div><h2 className="font-semibold text-lg flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-emerald-600"/>{review.status==="published"?"Published schedule":review.status==="archived"?"Archived schedule":"Verified draft"}</h2><p className="text-sm text-muted-foreground">{review.result.schedule_kind==="routine"?"Regular Monday–Saturday timetable":(review.result.operations_month?review.result.operations_month+" · ":"")+review.start+" – "+review.end} · {review.result.status.toLowerCase()}</p></div><Button asChild variant="outline"><Link to="/workload" search={{version:review.id}}>Workload & reports</Link></Button></div>
+      <div className="flex flex-wrap justify-between items-center gap-2"><div><h2 className="font-semibold text-lg flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-emerald-600"/>{review.status==="published"?"Published schedule":review.status==="archived"?"Archived schedule":"Verified draft"}</h2><p className="text-sm text-muted-foreground">{review.result.schedule_kind==="routine"?"Regular Monday–Saturday timetable":(review.result.operations_month?review.result.operations_month+" · ":"")+review.start+" – "+review.end} · {review.result.status.toLowerCase()}</p></div><ScheduleDownload result={review.result} start={review.start} end={review.end} status={review.status} yearLabel={active?.year_label}/></div>
       <div className="flex flex-wrap gap-5 text-sm"><span><strong>{review.result.assignments.length}</strong> assignments</span><span><strong>{review.result.weekly_off.length}</strong> weekly offs</span><span><strong>{review.result.assignments.filter(a=>a.kind==="class").reduce((n,a)=>n+a.period_count,0)}</strong> teaching periods</span></div>
       {review.result.assignments.some(a=>a.replaced_teacher&&a.subject&&a.mode==="supervise")&&<div className="rounded border border-amber-500 p-3 text-sm"><strong>{review.result.assignments.filter(a=>a.replaced_teacher&&a.subject&&a.mode==="supervise").length} supervised revision cover sessions.</strong> These are not specialist teaching. Review the Weekly off & cover tab and arrange any missed subject instruction.</div>}
       {review.result.quality&&<div className="border rounded-lg p-4 space-y-3">
