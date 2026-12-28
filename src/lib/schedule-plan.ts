@@ -21,6 +21,7 @@ export type Activity = { id: string; kind: Kind; dates: string[]; min_count: num
   mode?: "teach" | "supervise"; gender?: "male" | "female"; windows?: number[][]; block_periods?: number;
   priority?: number; label?: string; preferred_teacher?: string;
   grade_pool?: string[]; grade_preferred?: string[]; core_daily?: boolean; fixed_period?: number;
+  min_teaching_days?: number; reference_period?: number;
   parallel_key?: string; room?: string; practical?: boolean };
 export type Lock = { activity: string; teacher: string; date: string; start: number };
 export type Plan = {
@@ -57,7 +58,7 @@ export type SolveResult = {
   teacher_labels?: Record<string, string>;
   subject_labels?: Record<string, string>;
   activity_labels?: Record<string, string>;
-  quality?: {version:number; class_requirements:number; lead_assignments:number; core_daily_requirements:number; max_same_subject_periods:number; max_demanding_run:number; max_daily_demanding?:number; supervised_remedial:number; teaching_remedial:number; grade_exceptions:number; heavy_teacher_days:number; notes:string[]};
+  quality?: {version:number; class_requirements:number; lead_assignments:number; core_daily_requirements:number; daily_requirements?:number; max_same_subject_periods:number; max_demanding_run:number; max_daily_demanding?:number; supervised_remedial:number; teaching_remedial:number; grade_exceptions:number; heavy_teacher_days:number; notes:string[]};
   report_metadata?: ReportMetadata;
 };
 export type PublishedSchedule = {
@@ -362,7 +363,9 @@ export function validatePlan(raw: unknown, master: Master): Plan {
     if(routine&&a.kind==="class"){
       must(a.min_count===a.max_count&&a.target_count===a.min_count&&a.min_count>=1,"Set exact approved weekly periods for "+a.id);
       must(!!a.subject || a.mode==="supervise","Academic requirement needs a subject or supervised study.");
-      must(a.fixed_period===undefined||(Number.isInteger(a.fixed_period)&&a.fixed_period>=1&&a.fixed_period<=8),"Invalid fixed period");
+      must(a.fixed_period===undefined||(a.core_daily&&Number.isInteger(a.fixed_period)&&a.fixed_period>=1&&a.fixed_period<=8),"Invalid fixed period");
+      must(a.reference_period===undefined||(Number.isInteger(a.reference_period)&&a.reference_period>=1&&a.reference_period<=8),"Invalid historical reference period");
+      must(a.min_teaching_days===undefined||(Number.isInteger(a.min_teaching_days)&&a.min_teaching_days>=1&&a.min_teaching_days<=a.dates.length&&a.min_teaching_days*(a.block_periods??1)<=a.min_count),"Minimum teaching days exceed available days or weekly periods: "+a.id);
       must(a.room===undefined||(typeof a.room==="string"&&a.room.trim().length>0&&a.room.length<=120),"Invalid shared room");
       must(a.parallel_key===undefined||(typeof a.parallel_key==="string"&&a.parallel_key.length<=200),"Invalid practical rotation");
       if(a.room)a.room=a.room.trim().toLowerCase();

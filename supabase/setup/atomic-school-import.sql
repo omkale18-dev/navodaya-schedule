@@ -61,6 +61,14 @@ if tid is null then
 elsif reviewed and not exists(select 1 from jsonb_array_elements(draft->'teachers') x where x->>'code'=r->>'teacher_code') then raise exception 'Teacher outside reviewed roster';
 end if;
 if (r->>'periods_per_week')::int is null or (r->>'periods_per_week')::int<1 then raise exception 'Invalid periods: %',r; end if;
+if reviewed and r->'daily_pattern' is not null and r->'daily_pattern' <> 'null'::jsonb then
+  if jsonb_typeof(r->'daily_pattern') <> 'object'
+     or jsonb_typeof(r->'daily_pattern'->'days') is distinct from 'number'
+     or coalesce(r->'daily_pattern'->>'days','') <> '6'
+     or (r->'daily_pattern' ? 'reference_period' and (jsonb_typeof(r->'daily_pattern'->'reference_period') is distinct from 'number' or coalesce(r->'daily_pattern'->>'reference_period','') !~ '^[1-8]$'))
+  then raise exception 'Invalid daily subject pattern'; end if;
+end if;
+
 end loop;
 if reviewed then
   -- Replace only the curricula explicitly present in the reviewed workbook.
@@ -77,6 +85,7 @@ sum((m->>'periods_per_week')::int)::int,
 jsonb_agg(jsonb_build_object('teacher_id',t.id,'teacher_code',t.code,'periods_per_week',(m->>'periods_per_week')::int,'parallel_group',coalesce(m->>'parallel_group',''),
   'source',case when reviewed then 'reviewed_excel' else null end,
   'source_code',m->>'source_code',
+  'daily_pattern',case when reviewed then m->'daily_pattern' else null end,
   'candidate_teacher_ids',case when reviewed and t.id is null then
     (select jsonb_agg(p.id order by p.id) from public.teachers p where p.code in (select jsonb_array_elements_text(m->'candidate_teacher_codes')))
     else '[]'::jsonb end) order by t.code,coalesce(m->>'parallel_group',''))

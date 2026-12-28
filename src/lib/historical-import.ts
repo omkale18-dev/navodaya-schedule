@@ -1,5 +1,5 @@
 // Pure parser for the school's CLASS TT + staff short-code workbook format.
-// The source timetable supplies weekly subject demand, not a locked schedule.
+// The source timetable supplies weekly subject demand and observed daily patterns, not locked placements.
 const norm = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ");
 const compact = (v: unknown) => norm(v).toUpperCase().replace(/\s/g, "");
 const aliases: Record<string, string> = {
@@ -14,8 +14,9 @@ const pairs: Record<string, string[]> = { "MATHS/HIN": ["Mathematics", "Hindi"],
 const days = ["MON","TUE","WED","THUS","THU","FRI","SAT"];
 const family = (s: string) => s.replace(/ \((Local|Migration)\)$/, "");
 export type RosterTeacher = {code: string; full_name: string; designation: string; subjects: string[]};
+export type DailyPattern = {days: number; reference_period?: number};
 export type ReviewedAllocation = {class_name: string; subject_name: string; source_code: string; teacher_code: string | null;
-  candidate_teacher_codes: string[]; parallel_group: string; periods_per_week: number};
+  candidate_teacher_codes: string[]; parallel_group: string; periods_per_week: number; daily_pattern?: DailyPattern};
 export type HistoricalDraft = {teachers: RosterTeacher[]; classes: {name: string}[]; subjects: string[];
   mappings: ReviewedAllocation[]; occupied: number; paired: number; blank: number; warnings: string[]};
 export function parseHistoricalRows(data: {roster: unknown[][]; timetable: unknown[][]}): HistoricalDraft {
@@ -25,6 +26,8 @@ export function parseHistoricalRows(data: {roster: unknown[][]; timetable: unkno
   if (!teachers.length || roster.size !== teachers.length) throw Error("Staff short-code sheet is empty or contains duplicate codes.");
   const codes = [...new Set([...roster.keys(),"HP","PK","FCSA","TGT-HIN"])].sort((a,b)=>b.length-a.length);
   const mappings = new Map<string, ReviewedAllocation>();
+  const appearances = new Map<string, Map<string, Set<number>>>();
+  const academicCols = [1,2,3,4,5,7,8,9];
   const classes = new Map<string, Set<string>>();
   let cls = "", occupied = 0, paired = 0, blank = 0;
   for (const row of data.timetable) {
@@ -40,7 +43,7 @@ export function parseHistoricalRows(data: {roster: unknown[][]; timetable: unkno
     const day = first === "THUS" ? "THU" : first;
     if (classes.get(cls)!.has(day)) throw Error("Duplicate timetable day: "+cls+" "+day);
     classes.get(cls)!.add(day);
-    for (const col of [1,2,3,4,5,7,8,9]) {
+    for (const [periodIndex, col] of academicCols.entries()) {
       const raw = norm(row[col]), cell = compact(raw);
       if (!cell) { blank++; continue; } occupied++;
       const add = (subject: string | undefined, sourceCode: string, pair = "") => {
@@ -50,6 +53,12 @@ export function parseHistoricalRows(data: {roster: unknown[][]; timetable: unkno
         const mapping = mappings.get(key) ?? {class_name:cls,subject_name:subject,source_code:sourceCode,teacher_code:known?sourceCode:null,candidate_teacher_codes:[],parallel_group:pair,periods_per_week:0};
         mapping.periods_per_week++;
         mappings.set(key,mapping);
+        // Merge across teacher codes, but keep elective/theory allocations distinct.
+        const patternKey = JSON.stringify([cls,subject,pair]);
+        const byDay = appearances.get(patternKey) ?? new Map<string, Set<number>>();
+        const slots = byDay.get(day) ?? new Set<number>();
+        slots.add(periodIndex + 1);
+        byDay.set(day,slots); appearances.set(patternKey,byDay);
         if (known && !known.subjects.includes(family(subject))) known.subjects.push(family(subject));
       };
       const match = cell.match(/^(MATHS\/HIN|BIO\/PE|PHY\/CHEM)\(([A-Z0-9-]+)\/([A-Z0-9-]+)\)$/);
@@ -72,10 +81,18 @@ export function parseHistoricalRows(data: {roster: unknown[][]; timetable: unkno
       if (test.test(d) && !t.subjects.includes(subject)) t.subjects.push(subject);
   }
   const rows = [...mappings.values()];
+  for (const m of rows) {
+    const byDay = appearances.get(JSON.stringify([m.class_name,m.subject_name,m.parallel_group]))!;
+    // Only infer a daily rule if it really appeared on every teaching day.
+    // Do not assume a six-period subject was taught daily.
+    if (byDay.size !== classes.get(m.class_name)!.size) continue;
+    const common = academicCols.map((_,i)=>i+1).filter(p=>[...byDay.values()].every(slots=>slots.has(p)));
+    m.daily_pattern = {days:byDay.size,...(common.length ? {reference_period:common[0]} : {})};
+  }
   for (const m of rows) if (!m.teacher_code)
     m.candidate_teacher_codes = teachers.filter(t=>t.subjects.includes(family(m.subject_name))).map(t=>t.code);
   const warnings = [
-    "Weekly subject demand is taken from the uploaded timetable, not its exact placements.",
+    "Weekly subject demand and daily subject patterns are taken from the uploaded timetable. Review daily frequency and same-slot rules in Generate; old period numbers are preferences, not locks.",
     "HC is interpreted using staff designation (Health Check or Handicraft).",
     "Parallel subjects create provisional student groups. Review their composition before generation.",
     "Unlisted teacher codes use a reviewed subject-qualified pool; no missing identity is invented.",

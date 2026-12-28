@@ -66,12 +66,15 @@ export function mergeClassLessons(p: Plan, keepId: string, otherId: string) {
     [...a.dates].sort().join(",")!==[...b.dates].sort().join(",")||
     a.min_count!==b.min_count||a.max_count!==b.max_count||(a.target_count??a.min_count)!==(b.target_count??b.min_count)||
     (a.block_periods??1)!==(b.block_periods??1)) throw Error("Combined lessons must share subject, dates, period ranges and block length.");
+  if(!!a.core_daily!==!!b.core_daily||(a.min_teaching_days??0)!==(b.min_teaching_days??0)||a.fixed_period!==b.fixed_period)
+    throw Error("Combined lessons must share minimum teaching days and fixed-period rules.");
   if(a.groups?.some(g=>b.groups?.includes(g))) throw Error("Combined lessons must use disjoint student groups.");
   if(a.eligible_teachers&&b.eligible_teachers) {
     const common=a.eligible_teachers.filter(t=>b.eligible_teachers!.includes(t));
     if(!common.length) throw Error("There is no teacher eligible for both lessons.");
     a.eligible_teachers=common;
   } else if(b.eligible_teachers) a.eligible_teachers=[...b.eligible_teachers];
+  if(a.reference_period!==b.reference_period)delete a.reference_period;
   a.groups=unique([...(a.groups??[]),...(b.groups??[])]);
   releaseLocks(p,[keepId,otherId]);removeActivities(p,[otherId]);
 }
@@ -280,7 +283,9 @@ export function preflight(p:Plan):PlanIssue[] {
     if(a.min_count>0&&!elig(a).length)push(a.kind==="class"?"staff":"activities","No eligible available teacher for "+label+" ("+a.dates[0]+").");
     if(p.planning_mode==="routine"&&p.policy?.educational_quality&&a.kind==="class"){
       if(a.min_count!==a.max_count||a.target_count!==a.min_count||a.min_count<1)push("classes","Set an exact weekly period count for "+label+".");
-      if(a.core_daily&&(a.min_count<a.dates.length||(a.block_periods??1)!==1))push("classes","Daily core lesson requires one period on each teaching day: "+label+".");
+      if(a.core_daily&&(a.min_count<a.dates.length||(a.block_periods??1)!==1))push("classes","Same daily slot requires one period on each teaching day: "+label+".");
+      if(a.min_teaching_days!==undefined&&(!Number.isInteger(a.min_teaching_days)||a.min_teaching_days<1||a.min_teaching_days>a.dates.length||a.min_teaching_days*(a.block_periods??1)>a.min_count))
+        push("classes","Minimum teaching days exceed available days or weekly periods: "+label+".");
     }
     if(a.kind==="class"&&a.block_periods&&Math.ceil(a.min_count/a.block_periods)>Math.floor(a.max_count/a.block_periods))
       push("classes","No whole lesson block fits the range for "+label+".");

@@ -276,7 +276,7 @@ export function ImportPage() {
           </div>
           <Card className="p-5 space-y-4">
             <h2 className="font-semibold">Review imported curriculum</h2>
-            <p className="text-sm text-muted-foreground">{historical.occupied} occupied timetable cells. The engine will generate new placements using these weekly subject requirements.</p>
+            <p className="text-sm text-muted-foreground">{historical.occupied} occupied timetable cells. The engine uses these weekly subject counts and observed daily patterns to generate new placements.</p>
             <details>
               <summary className="cursor-pointer font-medium">Staff names and teaching subjects</summary>
               <div className="max-h-96 overflow-auto mt-3">
@@ -293,9 +293,9 @@ export function ImportPage() {
               <summary className="cursor-pointer font-medium">Class subject periods</summary>
               <div className="max-h-96 overflow-auto mt-3">
                 <table className="w-full text-sm text-left">
-                  <thead><tr><th>Class</th><th>Subject</th><th>Periods/week</th><th>Split</th><th>Source code</th></tr></thead>
+                  <thead><tr><th>Class</th><th>Subject</th><th>Periods/week</th><th>Split</th><th>Daily pattern</th><th>Source code</th></tr></thead>
                   <tbody>{historical.mappings.map((m,i)=><tr key={i}><td>{m.class_name}</td><td>{m.subject_name}</td>
-                    <td>{m.periods_per_week}</td><td>{m.parallel_group || "—"}</td><td>{m.source_code}</td></tr>)}</tbody>
+                    <td>{m.periods_per_week}</td><td>{m.parallel_group || "—"}</td><td>{m.daily_pattern ? (m.daily_pattern.reference_period ? "Daily · P"+m.daily_pattern.reference_period : "Daily · flexible") : "—"}</td><td>{m.source_code}</td></tr>)}</tbody>
                 </table>
               </div>
             </details>

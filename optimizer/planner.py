@@ -218,6 +218,16 @@ def build(snapshot):
             require(len(date_weeks) == 1, f"Class requirement must specify dates in exactly one week: {aid}")
         length = integer(a.get("block_periods", 1), f"{aid}.block_periods", 1, 8)
         require(kind == "class" or length == 1, f"Block periods only apply to class: {aid}")
+        if kind=="class" and snapshot.get("planning_mode")=="routine" and policy.get("educational_quality"):
+            if "min_teaching_days" in a:
+                n=integer(a["min_teaching_days"],f"{aid}.min_teaching_days",1,len(allowed_dates))
+                require(n*length<=a["min_count"],f"Minimum teaching days exceed weekly periods: {aid}")
+            if a.get("core_daily"):
+                require(length==1 and a["min_count"]>=len(allowed_dates),f"Same daily slot requires one period every day: {aid}")
+            for key in ("fixed_period","reference_period"):
+                if key in a:
+                    integer(a[key],f"{aid}.{key}",1,len(periods[groups[gids[0]]["band"]]))
+            require("fixed_period" not in a or a.get("core_daily"),f"Fixed period requires a same-daily-slot rule: {aid}")
         if kind == "class":
             common = set(periods[groups[gids[0]]["band"]])
             for g in gids[1:]:

@@ -23,6 +23,10 @@ add("senior","Chemistry",4,"t1","PHY/CHEM");
 for(const [subject,count] of Object.entries({Mathematics:8,English:8,Computer:8,Art:8,PE:6,SUPW:6}))
  add("senior",subject,count,"t"+names.indexOf(subject));
 add("junior","Mathematics",6,"juniorMath");
+// No subject name implicitly creates a daily rule. Only imported or edited settings do.
+mappings.find(m=>m.class_id==="junior").allocations[0].daily_pattern={days:6,reference_period:3};
+mappings.find(m=>m.class_id==="senior"&&m.subject_id==="Art").allocations[0].daily_pattern={days:6,reference_period:4};
+mappings.find(m=>m.class_id==="senior"&&m.subject_id==="English").allocations[0].daily_pattern={days:6};
 const master={teachers,subjects,classes,mappings};
 const {plan}=makeRoutine(master,"2026-12-28");
 const rotations=plan.activities.filter(a=>a.practical);
@@ -37,7 +41,14 @@ for(const g of groups){
 }
 for(const key of new Set(rotations.map(a=>a.parallel_key)))assert.equal(rotations.filter(a=>a.parallel_key===key).length,2);
 const jr=plan.activities.find(a=>a.kind==="class"&&a.subject==="Mathematics"&&a.groups.some(g=>g.startsWith("junior:")));
-assert(jr.grade_pool.includes("juniorMath"));assert(!jr.grade_pool.includes("t2"));assert(jr.core_daily);
+assert(jr.grade_pool.includes("juniorMath"));assert(!jr.grade_pool.includes("t2"));assert(jr.core_daily);assert.equal(jr.reference_period,3);assert.equal(jr.min_teaching_days,6);assert.equal(jr.fixed_period,undefined);
+const art=plan.activities.find(a=>a.subject==="Art"&&a.kind==="class");
+assert(art.core_daily);assert.equal(art.reference_period,4);
+const english=plan.activities.find(a=>a.subject==="English"&&a.kind==="class");
+assert(!english.core_daily);assert.equal(english.min_teaching_days,6);
+const math=plan.activities.find(a=>a.subject==="Mathematics"&&a.kind==="class"&&a!==jr);
+assert(!math.core_daily);assert.equal(math.min_teaching_days,undefined);
+assert(!rotations.some(a=>a.core_daily||a.min_teaching_days));
 const display={status:"FEASIBLE",assignments:[],weekly_off:[],group_labels:Object.fromEntries(plan.groups.map(g=>[g.id,g.label])),
  report_metadata:{calendar:[],periods:{},teachers:[],classes,groups:plan.groups}};
 assert.equal(groupDescription(display,groups.map(g=>g.id)),"XI-SCI");

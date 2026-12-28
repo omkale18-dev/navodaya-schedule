@@ -177,7 +177,8 @@ function GeneratePage() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
           <div><div className="text-muted-foreground">Exact class requirements</div><strong>{review.result.quality.class_requirements}</strong></div>
           <div><div className="text-muted-foreground">Permanent class–subject teachers</div><strong>{review.result.quality.lead_assignments}</strong></div>
-          <div><div className="text-muted-foreground">Daily core requirements</div><strong>{review.result.quality.core_daily_requirements}</strong></div>
+          <div><div className="text-muted-foreground">Same-slot daily requirements</div><strong>{review.result.quality.core_daily_requirements}</strong></div>
+          {review.result.quality.daily_requirements!==undefined&&<div><div className="text-muted-foreground">Total daily subject requirements</div><strong>{review.result.quality.daily_requirements}</strong></div>}
           <div><div className="text-muted-foreground">Longest demanding run</div><strong>{review.result.quality.max_demanding_run} periods</strong></div>
           <div><div className="text-muted-foreground">Peak demanding periods / day</div><strong>{review.result.quality.max_daily_demanding??"—"}</strong></div>
           <div><div className="text-muted-foreground">Supervised remedial</div><strong>{review.result.quality.supervised_remedial}</strong></div>

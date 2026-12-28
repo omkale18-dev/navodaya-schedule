@@ -27,3 +27,21 @@ assert.throws(()=>parseHistoricalRows({roster,timetable:timetable.slice(0,-1)}),
 assert.throws(()=>parseHistoricalRows({roster,timetable:structuredClone(timetable).map((r,i)=>i===1?r.map((v,j)=>j===1?"UNKNOWNZZ":v):r)}),/Unknown/);
 assert(historicalErrors({...d,mappings:d.mappings.map(m=>m===unresolved?{...m,candidate_teacher_codes:[]}:m)}).length);
 console.log("PASS: historical workbook parsing, explicit eligible pools, split groups, validated plan, hard limits and malformed workbook rejection");
+
+// A daily subject can change teachers and still share a slot; daily-but-flexible
+// is different from six periods concentrated in fewer days.
+const observed=parseHistoricalRows({roster,timetable:[
+ ["CLASS-VIA"], ...["MON","TUE","WED","THUS","FRI","SAT"].map((day,i)=>[
+ day,i<3?"HIN(HP)":"HIN(B1)",i%2?"HC(C1)":"HC(D1)",i%2?"MATHS(A1)":"HC(C1)",
+ i%2?"HC(D1)":"MATHS(A1)",i<3?"MATHS(A1)":"","","","",""])
+]});
+const hindi=observed.mappings.filter(m=>m.subject_name==="Hindi");
+assert(hindi.length===2&&hindi.every(m=>m.daily_pattern?.reference_period===1&&m.daily_pattern.days===6));
+const maths=observed.mappings.find(m=>m.subject_name==="Mathematics");
+assert.equal(maths.daily_pattern?.days,6);assert.equal(maths.daily_pattern?.reference_period,undefined);
+const concentrated=parseHistoricalRows({roster,timetable:[
+ ["CLASS-VIA"], ...["MON","TUE","WED","THUS","FRI","SAT"].map((day,i)=>[day,i<3?"MATHS(A1)":"HIN(B1)",i<3?"MATHS(A1)":"HIN(B1)","","","","","","",""])
+]});
+assert.equal(concentrated.mappings.find(m=>m.subject_name==="Mathematics").periods_per_week,6);
+assert.equal(concentrated.mappings.find(m=>m.subject_name==="Mathematics").daily_pattern,undefined);
+console.log("PASS: daily pattern inference ignores teacher codes and distinguishes daily, same-slot and concentrated demand");

@@ -3,6 +3,7 @@
 import {makePlan, configureGradeEligibility, activityTeacherPool, type Plan, type SolveResult, type Master, type Activity, type Assignment} from "./schedule-plan.ts";
 
 import {DEFAULT_BELLS} from "./plan-editor.ts";
+import type {DailyPattern} from "./historical-import.ts";
 
 const shift = (d:string,delta:number) => new Date(Date.parse(d+"T00:00:00Z")+delta*86400000).toISOString().slice(0,10);
 const mondayOf=(d:string)=>shift(d,-((new Date(d+"T00:00:00Z").getUTCDay()+6)%7));
@@ -18,11 +19,36 @@ export function makeRoutine(master:Master, anchor:string) {
   // Use the reviewed historical counts as exact requirements. A reviewed
   // administrator can change a count, not an optimizer searching for coverage.
   const days=plan.calendar.map(d=>d.id);
+  const patterns=new Map<string,DailyPattern>();
+  let observed=false;
+  for(const m of master.mappings){
+    if(!Array.isArray(m.allocations)||!m.allocations.every(x=>x?.source==="reviewed_excel"))continue;
+    for(const x of m.allocations){
+      const p=x.daily_pattern as DailyPattern|undefined;
+      if(!p)continue;
+      const pair=x.parallel_group??"";
+      // Rotating lab visits are independent of ordinary daily theory.
+      if(pair==="PHY/CHEM")continue;
+      const id="class:"+m.id+(pair?":"+pair:"");
+      if(p.days!==days.length|| (p.reference_period!==undefined&&(!Number.isInteger(p.reference_period)||p.reference_period<1||p.reference_period>8)))
+        throw Error("Invalid imported daily pattern. Re-import the original timetable.");
+      const old=patterns.get(id);
+      if(old&&(old.days!==p.days||old.reference_period!==p.reference_period))throw Error("Conflicting imported daily pattern. Re-import the original timetable.");
+      patterns.set(id,p);observed=true;
+    }
+  }
   for(const a of plan.activities.filter(a=>a.kind==="class")){
     a.min_count=a.max_count=a.target_count??a.min_count;a.target_count=a.min_count;
-    const name=plan.subjects.find(s=>s.id===a.subject)?.name.toLowerCase();
-    if(["mathematics","maths","english"].includes(name??"")&&a.min_count>=days.length)a.core_daily=true;
+    const pattern=patterns.get(a.id);
+    if(pattern){
+      a.min_teaching_days=pattern.days;
+      if(pattern.reference_period!==undefined){
+        a.core_daily=true;
+        a.reference_period=pattern.reference_period;
+      }
+    }
   }
+  if(!observed)warnings.push("No imported daily patterns are available. Re-import the original CLASS TT or set teaching frequency and same-slot preferences in Curriculum.");
   // Parallel physics/chemistry is a proposed rotating practical, not an
   // exclusive subject choice. Split the 4 paired periods into two 2-period
   // lab visits per batch. Leave genuine electives unchanged.
@@ -65,7 +91,7 @@ export function makeRoutine(master:Master, anchor:string) {
     }
   }
   configureGradeEligibility(plan,master);
-  warnings.push("Review exact subject counts, grade-qualified teacher pools and practical rotations. Daily Maths/English repeat at a consistent class-specific time; maximum three consecutive demanding periods replaces the old distinct-subject cap.");
+  warnings.push("Review exact subject counts, grade-qualified teacher pools, imported daily patterns and practical rotations. The engine selects recurring slots unless explicitly locked; at most three consecutive demanding periods.");
   return {plan,warnings:[...warnings,"The reference week is used internally only. This regular timetable repeats Monday–Saturday until changed. Plan duties and substitutions separately."]};
 }
 
@@ -88,7 +114,8 @@ export function makeOperationalWeek(master:Master, routineId:string, routine:Pla
     const original=source.get(a.activity);
     if(!original||!a.groups.length) throw Error("Regular timetable is missing an activity.");
     const count=a.kind==="class"?a.period_count:1;
-    return {...original,id:"routine-slot:"+i,dates:[shift(a.date,delta)],groups:[...a.groups],
+    const {core_daily,fixed_period,min_teaching_days,reference_period,...occurrence}=original;
+    return {...occurrence,id:"routine-slot:"+i,dates:[shift(a.date,delta)],groups:[...a.groups],
       min_count:count,max_count:count,target_count:count,windows:[[a.start,a.end]],
       preferred_teacher:a.teacher};
   });

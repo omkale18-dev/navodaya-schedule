@@ -28,6 +28,7 @@ def add_quality(snapshot, model, candidates, periods):
     representatives = {g: ids[0] for ids in signatures.values() for g in ids}
     remedial = defaultdict(dict)
     subject_day = defaultdict(dict)
+    double_practical=set()
     demand_slot = defaultdict(set)
     smart_options = {aid for ch in snapshot.get("choice_sets", []) if
                      any(activities[x].get("mode") == "teach" for x in ch["activities"]) and
@@ -43,6 +44,8 @@ def add_quality(snapshot, model, candidates, periods):
             for start, end in c.periods:
                 room_slots[a["room"], c.date, start, end].add(i)
         if kind == "class":
+            if a.get("practical") and len(c.periods)==2:
+                double_practical.add(i)
             cids = {groups[g]["class_id"] for g in a["groups"]}
             for cid in cids:
                 if sid:
@@ -143,7 +146,15 @@ def add_quality(snapshot, model, candidates, periods):
     for (g,d,sid), terms in subject_day.items():
         blocks=list(terms.values())
         maximum=max(2,max(blocks,default=1))
-        model.add(terms.items(),hi=maximum,label=f"student daily subject cap {g}/{sid}/{d}")
+        labs=[i for i in terms if i in double_practical]
+        # A real double-period lab plus its daily theory lesson is legitimate.
+        # Allow the third period only if that practical actually occurs today;
+        # three ordinary theory periods are still disallowed.
+        if labs and maximum==2:
+            model.add(list(terms.items())+[(i,-1) for i in labs],hi=2,label=f"student daily subject cap {g}/{sid}/{d}")
+            model.add(terms.items(),hi=3,label=f"student practical-day subject cap {g}/{sid}/{d}")
+        else:
+            model.add(terms.items(),hi=maximum,label=f"student daily subject cap {g}/{sid}/{d}")
     parallel=defaultdict(list)
     core_resources=defaultdict(list)
     for a in activities.values():
@@ -152,7 +163,7 @@ def add_quality(snapshot, model, candidates, periods):
         aid=a["id"]; entries=by_activity[aid]; allowed=sorted(a["dates"])
         if a.get("parallel_key"):
             parallel[a["parallel_key"]].append(aid)
-        if a.get("core_daily") and entries:
+        if a.get("core_daily"):
             # Choose a teacher and clock interval together, once for the entire
             # week. Each option directly implies the six daily assignments.
             # This is equivalent to one lead plus an independently chosen slot,
@@ -162,10 +173,15 @@ def add_quality(snapshot, model, candidates, periods):
                 grid=periods[groups[a["groups"][0]]["band"]]
                 k=a["fixed_period"]-1
                 starts=[grid[k][0]] if 0<=k<len(grid) else []
+            # Keep an observed period as a small preference, never a lock.
+            grid=periods[groups[a["groups"][0]]["band"]]
+            ref=a.get("reference_period")
+            preferred_start=grid[ref-1][0] if isinstance(ref,int) and 1<=ref<=len(grid) else None
+            slot_cost=lambda start: 2 if preferred_start is not None and start!=preferred_start else 0
             # A subjectless supervised study has no permanent subject teacher;
             # retain its slot-only interpretation rather than adding continuity.
             if not a.get("subject"):
-                anchors=[model.var(f"core-slot/{aid}/{start}") for start in starts]
+                anchors=[model.var(f"core-slot/{aid}/{start}",cost=slot_cost(start)) for start in starts]
                 model.count(anchors,1,1,label=f"daily core anchor {aid}")
                 for start,flag in zip(starts,anchors):
                     for d in allowed:
@@ -179,7 +195,7 @@ def add_quality(snapshot, model, candidates, periods):
             for (tid,start,end),dated in options.items():
                 if not all(d in dated for d in allowed):
                     continue
-                flag=model.var(f"core-placement/{aid}/{tid}/{start}")
+                flag=model.var(f"core-placement/{aid}/{tid}/{start}",cost=slot_cost(start))
                 anchors.append(flag)
                 for d in allowed:
                     model.add([(flag,1),(dated[d],-1)],hi=0,label=f"core same slot {aid}/{d}")
@@ -193,11 +209,12 @@ def add_quality(snapshot, model, candidates, periods):
             model.count(anchors,1,1,label=f"daily core anchor {aid}")
         # A 2-period theory requirement must not be clustered into a single day.
         # Larger subjects use at least ceil(n/2) days, and we prefer fuller spread.
-        if not a.get("core_daily") and a.get("min_count",0)>0 and entries:
+        if not a.get("core_daily") and a.get("min_count",0)>0:
             block=a.get("block_periods",1)
             minimum=min(len(allowed),ceil(a["min_count"]/max(2,block)))
             if block==1 and a["min_count"]>=2:
                 minimum=max(2,minimum)
+            minimum=max(minimum,a.get("min_teaching_days",0))
             flags=[]
             for d in allowed:
                 indices=[i for c,i in entries if c.date==d]
@@ -292,7 +309,7 @@ def audit_quality(snapshot, assignments):
             counts[g,a["date"],a["subject"]]+=a["period_count"]
             if a["subject"] and subjects[a["subject"]].get("demanding",True):
                 demand[g,a["date"]].append(a)
-    core=0
+    core=0;daily=0
     for a in activities.values():
         if a["kind"]!="class":
             continue
@@ -300,6 +317,10 @@ def audit_quality(snapshot, assignments):
         total=sum(x["period_count"] for x in rows)
         if total!=a["min_count"] or total!=a["max_count"]:
             raise ValueError("Quality audit: exact approved curriculum not met")
+        if a.get("core_daily") or a.get("min_teaching_days",0)==len(a["dates"]):
+            daily+=1
+        if len({x["date"] for x in rows})<a.get("min_teaching_days",0):
+            raise ValueError("Quality audit: minimum teaching days not met")
         if a.get("core_daily"):
             core+=1
             common=None
@@ -308,6 +329,12 @@ def audit_quality(snapshot, assignments):
                 common=slots if common is None else common&slots
             if not common:
                 raise ValueError("Quality audit: missing daily core period")
+            if a.get("fixed_period") is not None:
+                from .planner import DEFAULT_PERIODS
+                grid=snapshot.get("periods",DEFAULT_PERIODS)[groups[a["groups"][0]]["band"]]
+                k=a["fixed_period"]-1
+                if not 0<=k<len(grid) or grid[k][0] not in common:
+                    raise ValueError("Quality audit: wrong fixed period")
     if any(len(t)>1 for t in leads.values()):
         raise ValueError("Quality audit: multiple permanent teachers for a class-subject")
     run=maxrun=0
@@ -323,7 +350,7 @@ def audit_quality(snapshot, assignments):
               any(x["kind"]=="remedial" for x in rows) and any(x["kind"]=="evening" for x in rows)
               for rows in teacher_day.values())
     return {"version":1,"class_requirements":sum(a["kind"]=="class" for a in activities.values()),
-            "lead_assignments":len(leads),"core_daily_requirements":core,"max_same_subject_periods":max(counts.values(),default=0),
+            "lead_assignments":len(leads),"core_daily_requirements":core,"daily_requirements":daily,"max_same_subject_periods":max(counts.values(),default=0),
             "max_demanding_run":maxrun,"max_daily_demanding":max_daily_demand,"supervised_remedial":sum(a["kind"]=="remedial" and a["mode"]=="supervise" for a in assignments),
             "teaching_remedial":sum(a["kind"]=="remedial" and a["mode"]=="teach" for a in assignments),
             "grade_exceptions":grade_exceptions,"heavy_teacher_days":heavy,

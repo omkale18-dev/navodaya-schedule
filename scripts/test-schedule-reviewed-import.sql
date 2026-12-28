@@ -9,17 +9,17 @@ do $$ declare d jsonb; cid uuid; sid uuid; mid uuid; begin
   select id into sid from public.subjects where name='Test Math';
   select id into mid from public.class_subjects where class_id=cid and subject_id=sid;
   if mid is null then raise exception 'Legacy import failed'; end if;
-  d := jsonb_set(d,'{mappings}','[{"class_name":"TEST-CLASS","subject_name":"Test Hindi","teacher_code":null,"source_code":"OLD","candidate_teacher_codes":["TEST-B"],"periods_per_week":4}]') || '{"replace_curriculum":true}';
+  d := jsonb_set(d,'{mappings}','[{"class_name":"TEST-CLASS","subject_name":"Test Hindi","teacher_code":null,"source_code":"OLD","candidate_teacher_codes":["TEST-B"],"periods_per_week":6,"daily_pattern":{"days":6,"reference_period":3}}]') || '{"replace_curriculum":true}';
   perform public.import_school_data(d);
   if exists(select 1 from public.class_subjects where class_id=cid and subject_id=sid) then raise exception 'Obsolete mapping retained'; end if;
-  if not exists(select 1 from public.class_subjects m join public.subjects s on s.id=m.subject_id where m.class_id=cid and s.name='Test Hindi' and m.periods_per_week=4 and m.teacher_id is null and m.allocations->0->>'source'='reviewed_excel' and jsonb_array_length(m.allocations->0->'candidate_teacher_ids')=1) then raise exception 'Reviewed pool missing'; end if;
+  if not exists(select 1 from public.class_subjects m join public.subjects s on s.id=m.subject_id where m.class_id=cid and s.name='Test Hindi' and m.periods_per_week=6 and m.teacher_id is null and m.allocations->0->>'source'='reviewed_excel' and jsonb_array_length(m.allocations->0->'candidate_teacher_ids')=1 and m.allocations->0->'daily_pattern'='{"days":6,"reference_period":3}'::jsonb) then raise exception 'Reviewed pool missing'; end if;
   begin
     perform public.import_school_data(jsonb_set(d,'{mappings,0,candidate_teacher_codes}','["NOT-STAFF"]'));
     raise exception 'Unknown pool accepted';
   exception when others then
     if sqlerrm <> 'No reviewed eligible teacher pool' then raise; end if;
   end;
-  if not exists(select 1 from public.class_subjects where class_id=cid and periods_per_week=4) then raise exception 'Failed import changed existing curriculum'; end if;
+  if not exists(select 1 from public.class_subjects where class_id=cid and periods_per_week=6) then raise exception 'Failed import changed existing curriculum'; end if;
 end $$;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true);
 do $$ begin

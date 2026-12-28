@@ -24,6 +24,30 @@ def base():
                                    core_daily=True,grade_pool=["t1","t2"],grade_preferred=["t1"])]}
 
 class QualityTests(unittest.TestCase):
+    def test_daily_frequency_without_fixed_slot(self):
+        s=base();a=s["activities"][0]
+        a.pop("core_daily");a["min_teaching_days"]=2
+        s["locked"]=[{"activity":"math","teacher":"t1","date":MON,"start":460},
+                     {"activity":"math","teacher":"t1","date":TUE,"start":500}]
+        out=run(s);self.assertIn(out["status"],("FEASIBLE","OPTIMAL"))
+        self.assertEqual({r["date"] for r in out["assignments"]},{MON,TUE})
+        self.assertEqual({r["start"] for r in out["assignments"]},{460,500})
+        a["core_daily"]=True
+        self.assertEqual(run(s)["status"],"INFEASIBLE")
+
+    def test_historical_reference_is_not_a_lock(self):
+        s=base();a=s["activities"][0];a["reference_period"]=1
+        s["locked"]=[{"activity":"math","teacher":"t1","date":MON,"start":500}]
+        out=run(s);self.assertIn(out["status"],("FEASIBLE","OPTIMAL"))
+        self.assertEqual({r["start"] for r in out["assignments"]},{500})
+        a["fixed_period"]=1
+        self.assertEqual(run(s)["status"],"INFEASIBLE")
+
+    def test_invalid_daily_frequency_rejected(self):
+        s=base();s["activities"][0]["min_teaching_days"]=3
+        with self.assertRaisesRegex(ValueError,"min_teaching_days"):
+            build(s)
+
     def test_continuity_exact_core_and_grade(self):
         s=base();s["activities"][0]["fixed_period"]=2
         out=run(s);self.assertIn(out["status"],("FEASIBLE","OPTIMAL"))
@@ -58,6 +82,17 @@ class QualityTests(unittest.TestCase):
         bad=copy.deepcopy(s)
         for a in bad["activities"]:a["room"]="shared"
         self.assertEqual(run(bad)["status"],"INFEASIBLE")
+
+    def test_daily_theory_can_share_a_day_with_double_practical(self):
+        s=base();s["periods"]["junior"].append([590,630]);s["activities"]=[
+            activity("theory","class",[MON,TUE],2,2,target_count=2,subject="p",groups=["g"],core_daily=True,fixed_period=3),
+            activity("lab","class",[MON,TUE],2,2,target_count=2,subject="p",groups=["g"],block_periods=2,practical=True)]
+        out=run(s);self.assertIn(out["status"],("FEASIBLE","OPTIMAL"))
+        self.assertEqual(out["quality"]["max_same_subject_periods"],3)
+        self.assertEqual(len({a["teacher"] for a in out["assignments"]}),1)
+        # A normal two-period block does not qualify for the practical exception.
+        del s["activities"][1]["practical"]
+        self.assertEqual(run(s)["status"],"INFEASIBLE")
 
     def test_two_distinct_theory_days_and_demanding_run(self):
         s=base();s["activities"]=[activity("math","class",[MON,TUE],2,2,target_count=2,subject="m",groups=["g"],eligible_teachers=["t1"])]
