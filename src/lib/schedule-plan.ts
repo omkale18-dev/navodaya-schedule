@@ -129,8 +129,13 @@ export function refreshGradePools(p:Plan) {
     if(!a.subject || (a.kind!=="class"&&a.mode!=="teach")){delete a.grade_pool;delete a.grade_preferred;continue;}
     const groups=p.groups.filter(g=>a.groups?.includes(g.id));
     const normal=(t:PlanTeacher,g:Group)=>!t.teaching_levels||!g.level||t.teaching_levels.includes(g.level);
-    a.grade_preferred=p.teachers.filter(t=>groups.every(g=>normal(t,g))).map(t=>t.id);
-    a.grade_pool=p.teachers.filter(t=>groups.every(g=>normal(t,g)||(g.level==="middle"&&t.teaching_levels?.length===1&&t.teaching_levels.includes("senior"))||t.grade_exceptions?.includes(gradeKey(g.class_id,a.subject!)))).map(t=>t.id);
+    // Store only eligible subject teachers, not the entire register repeated
+    // across every class/remedial alternative. Real database IDs are UUIDs;
+    // inactive historical staff and unrelated subjects otherwise inflate plans.
+    const qualified=p.teachers.filter(t=>t.active&&t.subjects.includes(a.subject!)&&
+      (a.kind==="class"||t.roles.includes(a.kind))&&(!a.gender||t.gender===a.gender));
+    a.grade_preferred=qualified.filter(t=>groups.every(g=>normal(t,g))).map(t=>t.id);
+    a.grade_pool=qualified.filter(t=>groups.every(g=>normal(t,g)||(g.level==="middle"&&t.teaching_levels?.length===1&&t.teaching_levels.includes("senior"))||t.grade_exceptions?.includes(gradeKey(g.class_id,a.subject!)))).map(t=>t.id);
   }
 }
 export const activityTeacherPool=(a:Activity)=>a.eligible_teachers??a.grade_pool;

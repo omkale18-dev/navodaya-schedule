@@ -16,8 +16,9 @@ function object(data: unknown) {
   if (!data || typeof data !== "object") throw new Error("Invalid request");
   return data as Record<string, unknown>;
 }
-function inputText(x: unknown, limit: number) {
-  if (typeof x !== "string" || x.length > limit) throw new Error("Invalid request text");
+function inputText(x: unknown, limit: number, label="request text") {
+  if (typeof x !== "string") throw new Error("Invalid "+label);
+  if (x.length > limit) throw new Error(label==="schedule plan"?"Schedule plan exceeds the request size limit. Prepare a fresh plan from current records.":label+" exceeds its size limit.");
   return x;
 }
 type AuthContext = { supabase: import("@supabase/supabase-js").SupabaseClient<import("@/integrations/supabase/types").Database>; userId: string };
@@ -91,8 +92,8 @@ export const generateScheduleDraft = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => {
     const d = object(data);
     if (d.reviewed !== true) throw new Error("Review the planning inputs before generating.");
-    return { year: uuid(d.year), planText: inputText(d.planText, 1_800_000),
-      revision: inputText(d.revision, 32), publishedId: d.publishedId === null ? null : uuid(d.publishedId) };
+    return { year: uuid(d.year), planText: inputText(d.planText, 1_800_000, "schedule plan"),
+      revision: inputText(d.revision, 32, "school data revision"), publishedId: d.publishedId === null ? null : uuid(d.publishedId) };
   })
   .handler(async ({ data, context }) => {
     const master = await masterFor(context, data.year);
@@ -161,8 +162,8 @@ export const reviewImportedPlan = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) => {
     const d = object(data);
-    return {year: uuid(d.year), planText: inputText(d.planText, 1_800_000),
-      revision: inputText(d.revision, 32), publishedId: d.publishedId === null ? null : uuid(d.publishedId)};
+    return {year: uuid(d.year), planText: inputText(d.planText, 1_800_000, "schedule plan"),
+      revision: inputText(d.revision, 32, "school data revision"), publishedId: d.publishedId === null ? null : uuid(d.publishedId)};
   })
   .handler(async ({data, context}) => {
     const master = await masterFor(context, data.year);

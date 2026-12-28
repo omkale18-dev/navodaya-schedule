@@ -36,6 +36,37 @@ if(routineQuality){
   const checked=validatePlan(plan,master);
   assert.equal(checked.groups.length,28);
   assert.equal(checked.calendar.length,6);
+  // The production database uses UUIDs and retains inactive historical teachers.
+  // Short synthetic IDs alone missed a multi-megabyte eligibility-list regression.
+  const large=structuredClone(master);
+  let sequence=0;
+  const uuid=()=>"00000000-0000-4000-8000-"+String(++sequence).padStart(12,"0");
+  const remap=rows=>new Map(rows.map(r=>{const old=r.id;r.id=uuid();return [old,r.id];}));
+  const teacherIds=remap(large.teachers), subjectIds=remap(large.subjects), classIds=remap(large.classes);
+  for(const m of large.mappings){
+    m.id=uuid();m.teacher_id=teacherIds.get(m.teacher_id);
+    m.subject_id=subjectIds.get(m.subject_id);m.class_id=classIds.get(m.class_id);
+  }
+  for(let i=0;large.teachers.length<73;i++){
+    large.teachers.push({...large.teachers[i],id:uuid(),code:"INACTIVE-"+i,is_active:false});
+  }
+  const expanded=makeRoutine(large,"2026-12-28").plan;
+  for(const [i,t] of expanded.teachers.entries()){
+    t.gender=i%2?"female":"male";t.roles=[...roles];
+  }
+  const validated=validatePlan(expanded,large);
+  const byTeacher=new Map(validated.teachers.map(t=>[t.id,t]));
+  for(const a of validated.activities){
+    for(const id of [...(a.grade_pool??[]),...(a.grade_preferred??[])]){
+      const t=byTeacher.get(id);
+      assert(t.active&&t.subjects.includes(a.subject));
+      assert(a.kind==="class"||t.roles.includes(a.kind));
+    }
+  }
+  assert.deepEqual(preflight(validated),[]);
+  assert(JSON.stringify(expanded).length<1_800_000,"UUID plan exceeds the website request limit");
+  assert(Buffer.byteLength(JSON.stringify({snapshot:validated,seconds:180}))<2_000_000,"UUID plan exceeds Python request limit");
+  console.log("PASS: 73-record UUID school plan fits the website and scheduler request limits",JSON.stringify(expanded).length);
   if(process.argv[2])writeFileSync(process.argv[2],JSON.stringify(checked));
   console.log("PASS: revised 14-section synthetic regular timetable setup");
   process.exit(0);
