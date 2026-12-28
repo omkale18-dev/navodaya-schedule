@@ -4,7 +4,7 @@ import ExcelJS from "exceljs";
 import type { SolveResult, Assignment } from "./schedule-plan.ts";
 import { clock } from "./schedule-plan.ts";
 import { assignmentLabel, buildGrid, combinedDuties, dayName, designation, groupDescription,
-  reportClasses, reportDates, subjectName, teacherCode, teacherIds, teacherName,
+  coverRows, reportClasses, reportDates, subjectName, teacherCode, teacherIds, teacherName,
   timeLabel, workloadBuckets, workloadKinds, workloadRows, type ReportGrid, type WorkloadScope } from "./schedule-views.ts";
 
 export type ExportContext = {start:string;end:string;status:string;yearLabel?:string;recurring?:boolean};
@@ -14,7 +14,7 @@ const palette={ink:"FF233B50",header:"FFE4EDF3",line:"FFBCCCD6",stripe:"FFF5F8FA
 const font = {name:"Calibri",size:10,color:{argb:palette.ink}};
 const date = (d:string)=>new Date(d+"T00:00:00Z");
 const sortAssignments=(as:Assignment[])=>[...as].sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start||a.teacher.localeCompare(b.teacher));
-const widthsFor=(labels:string[]):number[]=>labels.map((_,i)=>i===0?25:17);
+const widthsFor=(labels:string[]):number[]=>labels.map((_,i)=>i===0?22:17);
 function rowStyle(row:ExcelJS.Row,values:Value[],widths:number[],header=false) {
   let maxLines=1;
   values.forEach((value,i)=>{
@@ -29,7 +29,7 @@ function rowStyle(row:ExcelJS.Row,values:Value[],widths:number[],header=false) {
       maxLines=Math.max(maxLines,value.split("\n").reduce((n,line)=>n+Math.max(1,Math.ceil(line.length/width)),0));
     }
   });
-  row.height=Math.min(409,Math.max(header?24:16,maxLines*13+6));
+  row.height=Math.min(409,Math.max(header?24:18,maxLines*12+5));
 }
 function mergedText(ws:ExcelJS.Worksheet,row:number,cols:number,text:string,size=11,bold=false) {
   if(cols>1)ws.mergeCells(row,1,row,cols);
@@ -38,7 +38,7 @@ function mergedText(ws:ExcelJS.Worksheet,row:number,cols:number,text:string,size
 }
 function baseSheet(wb:ExcelJS.Workbook,name:string,title:string,ctx:ExportContext,widths:number[],wide=false) {
   const ws=wb.addWorksheet(name,{
-    pageSetup:{paperSize:(wide?8:9) as NonNullable<ExcelJS.Worksheet["pageSetup"]["paperSize"]>,orientation:wide||widths.length>6?"landscape":"portrait",fitToPage:true,fitToWidth:1,fitToHeight:0,
+    pageSetup:{paperSize:(wide||widths.reduce((n,w)=>n+w,0)>155?8:9) as NonNullable<ExcelJS.Worksheet["pageSetup"]["paperSize"]>,orientation:wide||widths.reduce((n,w)=>n+w,0)>105?"landscape":"portrait",fitToPage:true,fitToWidth:1,fitToHeight:0,
       margins:{left:0.25,right:0.25,top:0.35,bottom:0.35,header:0.15,footer:0.15}},
     views:[{showGridLines:false,state:"frozen",ySplit:4,xSplit:0}],
   });
@@ -46,7 +46,8 @@ function baseSheet(wb:ExcelJS.Workbook,name:string,title:string,ctx:ExportContex
   mergedText(ws,1,widths.length,school,14,true);
   mergedText(ws,2,widths.length,title,12,true);
   mergedText(ws,3,widths.length,ctx.status.toUpperCase()+"  |  "+(ctx.recurring?"Recurring Monday–Saturday":ctx.start+" to "+ctx.end)+(ctx.yearLabel?"  |  Academic year "+ctx.yearLabel:""),10);
-  ws.headerFooter.oddFooter="&L"+ctx.status.toUpperCase()+"&RPage &P of &N";
+  ws.headerFooter.oddFooter="&L"+ctx.status.toUpperCase()+" · "+name+"&RPage &P of &N";
+  ws.pageSetup.horizontalCentered=true;
   ws.pageSetup.printTitlesRow="1:4";
   return ws;
 }
@@ -56,14 +57,14 @@ function addRow(ws:ExcelJS.Worksheet,values:Value[],widths:number[],header=false
 function finish(ws:ExcelJS.Worksheet,n:number) {
   ws.pageSetup.printArea="A1:"+ws.getColumn(n).letter+ws.rowCount;
 }
-function tableSheet(wb:ExcelJS.Workbook, name:string,title:string,ctx:ExportContext,headers:string[],rows:Value[][],widths:number[],options:{signature?:boolean;timeColumns?:number[]}={}) {
+function tableSheet(wb:ExcelJS.Workbook, name:string,title:string,ctx:ExportContext,headers:string[],rows:Value[][],widths:number[],options:{signature?:boolean;timeColumns?:number[];emptyMessage?:string}={}) {
   const ws=baseSheet(wb,name,title,ctx,widths);
   addRow(ws,headers,widths,true);
   for(const values of rows){
     const row=addRow(ws,values,widths);
     for(const index of options.timeColumns??[])if(typeof values[index-1]==="number")row.getCell(index).numFmt="hh:mm";
   }
-  if(!rows.length){mergedText(ws,5,headers.length,"No assignments in this planning horizon.",10);}
+  if(!rows.length){mergedText(ws,5,headers.length,options.emptyMessage??"No assignments in this planning horizon.",10);}
   else ws.autoFilter={from:{row:4,column:1},to:{row:4+rows.length,column:headers.length}};
   if(options.signature){ws.addRow([]);const row=ws.addRow(["Prepared by","","","","Approved by"]);row.height=28;row.font={...font,bold:true};}
   finish(ws,headers.length);return ws;
@@ -71,14 +72,23 @@ function tableSheet(wb:ExcelJS.Workbook, name:string,title:string,ctx:ExportCont
 function gridSheet(wb:ExcelJS.Workbook,name:string,title:string,ctx:ExportContext,grids:ReportGrid[],sharedColumns:boolean) {
   const widest=grids.reduce((best,g)=>g.columns.length>best.columns.length?g:best,grids[0]??{columns:[],rows:[],title:"",rowLabel:"Date"});
   const widths=widthsFor([widest.rowLabel,...widest.columns.map(c=>c.label)]);
-  widths[0]=name==="Day-wise TT"?32:22;
-  widest.columns.forEach((c,i)=>{if(c.key==="remedial"||c.key==="evening"||c.key==="duties")widths[i+1]=22;else if(c.gap)widths[i+1]=13;});
+  widths[0]=name==="Day-wise TT"?31:22;
+  widest.columns.forEach((c,i)=>{if(c.key==="remedial"||c.key==="evening"||c.key==="duties")widths[i+1]=26;else if(c.gap)widths[i+1]=12;});
   const ws=baseSheet(wb,name,title,ctx,widths,true);
+  // Excel's Fit-to-page mode may ignore manual page breaks. Fixed scale on A3
+  // landscape keeps class/teacher sections separate and avoids shrinking a
+  // complete day staff grid into a single unreadable page.
+  const estimatedWidth=widths.reduce((sum,w)=>sum+w*5.25+4,0);
+  ws.pageSetup.fitToPage=false;
+  ws.pageSetup.scale=Math.min(100,Math.floor(1145/estimatedWidth*100));
   ws.views=[{showGridLines:false,state:"frozen",ySplit:sharedColumns?4:3,xSplit:1}];
   ws.pageSetup.printTitlesRow=sharedColumns?"1:4":"1:3";
   if(sharedColumns)addRow(ws,[widest.rowLabel,...widest.columns.map(c=>c.label)],widths,true);
-  for(const [idx,g] of grids.entries()){
-    if(idx>0){ws.getRow(ws.rowCount).addPageBreak();ws.addRow([]);}
+  const pages=grids.flatMap(g=>name==="Day-wise TT"&&g.rows.length>14
+    ?Array.from({length:Math.ceil(g.rows.length/14)},(_,i)=>({...g,title:g.title+" · staff "+(i*14+1)+"–"+Math.min(g.rows.length,(i+1)*14),rows:g.rows.slice(i*14,(i+1)*14)}))
+    :[g]);
+  for(const [idx,g] of pages.entries()){
+    if(idx>0){ws.getRow(ws.rowCount).addPageBreak();}
     const titleRow=ws.rowCount+1;mergedText(ws,titleRow,widths.length,g.title,12,true);
     if(g.note)mergedText(ws,ws.rowCount+1,widths.length,g.note,10);
     if(!sharedColumns)addRow(ws,[g.rowLabel,...g.columns.map(c=>c.label)],widths,true);
@@ -99,9 +109,9 @@ export function buildScheduleWorkbook(r:SolveResult,ctx:ExportContext) {
   wb.creator="JNV Satara Schedule Management";
   const dates=reportDates(r), teachers=teacherIds(r), classes=reportClasses(r);
   const reportDate=(d:string)=>ctx.recurring?dayName(d):date(d);
-  gridSheet(wb,"Class TT","CLASS-WISE TIME TABLE",ctx,classes.map(c=>buildGrid(r,"class",c.id)),false);
-  gridSheet(wb,"Teacher TT","TEACHER-WISE TIME TABLE",ctx,teachers.map(t=>buildGrid(r,"teacher",t)),true);
-  gridSheet(wb,"Day-wise TT","DAY-WISE STAFF TIME TABLE",ctx,dates.map(d=>buildGrid(r,"day",d)),true);
+  gridSheet(wb,"Class TT","CLASS-WISE TIME TABLE",ctx,classes.map(c=>buildGrid(r,"class",c.id,true)),false);
+  gridSheet(wb,"Teacher TT","TEACHER-WISE TIME TABLE",ctx,teachers.map(t=>buildGrid(r,"teacher",t,true)),true);
+  gridSheet(wb,"Day-wise TT","DAY-WISE STAFF TIME TABLE",ctx,dates.map(d=>buildGrid(r,"day",d,true)),true);
   for(const [kind,name,title] of [["remedial","Remedial","REMEDIAL TEACHING / SUPERVISED STUDY"],["evening","Evening Study","EVENING STUDY SUPERVISION"]] as const){
     const as=sortAssignments(r.assignments.filter(a=>a.kind===kind));
     tableSheet(wb,name,title,ctx,["Date","Day","Time","Class / group",kind==="remedial"?"Subject / mode":"Activity","Teacher"],
@@ -109,25 +119,29 @@ export function buildScheduleWorkbook(r:SolveResult,ctx:ExportContext) {
       [16,10,18,38,26,33]);
   }
   const daily=combinedDuties(r);
+  const dutyMessage=ctx.recurring?"Regular timetable only. Generate a dated duty week for MOD, holiday duties, weekly offs and cover.":"No assignments in this planning horizon.";
   const modRows:Value[][]=[];
   for(const d of daily){
     for(const a of d.mod)modRows.push([modRows.length+1,reportDate(d.date),dayName(d.date),teacherName(r,a.teacher),designation(r,a.teacher),""]);
     if(d.holiday.length)modRows.push([modRows.length+1,reportDate(d.date),dayName(d.date),"Group MOD (see Holiday Duty)","",""]);
   }
-  tableSheet(wb,"MOD Duty","MOD DUTY REGISTER",ctx,["Sr. no.","Date","Day","Name of MOD teacher","Designation","Sign"],modRows,[9,17,11,38,24,14],{signature:true});
+  tableSheet(wb,"MOD Duty","MOD DUTY REGISTER",ctx,["Sr. no.","Date","Day","Name of MOD teacher","Designation","Sign"],modRows,[9,17,11,38,24,14],{signature:true,emptyMessage:dutyMessage});
   const holiday=sortAssignments(r.assignments.filter(a=>a.kind==="holiday_duty"));
   const offFor=(a:Assignment)=>r.weekly_off.find(o=>o.teacher===a.teacher&&o.duty_date===a.date);
   tableSheet(wb,"Holiday Duty","HOLIDAY GROUP DUTY REGISTER",ctx,["Sr. no.","Duty date","Day","Teacher","Designation","House / role","Duty time","Class / group","Compensatory off","Sign"],
     holiday.map((a,i)=>[i+1,reportDate(a.date),dayName(a.date),teacherName(r,a.teacher),designation(r,a.teacher),assignmentLabel(r,a),timeLabel(a),a.groups.length?groupDescription(r,a.groups):"Not specified",offFor(a)?reportDate(offFor(a)!.date):"Not allocated",""]),
-    [9,16,10,33,22,20,18,25,18,12],{signature:true});
+    [9,16,10,33,22,20,18,25,18,12],{signature:true,emptyMessage:dutyMessage});
   const offs=[...r.weekly_off].sort((a,b)=>a.date.localeCompare(b.date)||teacherName(r,a.teacher).localeCompare(teacherName(r,b.teacher)));
   tableSheet(wb,"Weekly Off","COMPENSATORY WEEKLY OFF REGISTER",ctx,["Sr. no.","Off date","Day","Teacher","Designation","Holiday duty date","House / role","Sign"],
     offs.map((o,i)=>[i+1,reportDate(o.date),dayName(o.date),teacherName(r,o.teacher),designation(r,o.teacher),reportDate(o.duty_date),holiday.filter(a=>a.teacher===o.teacher&&a.date===o.duty_date).map(a=>assignmentLabel(r,a)).join(", "),""]),
-    [9,17,11,34,23,19,22,14],{signature:true});
+    [9,17,11,34,23,19,22,14],{signature:true,emptyMessage:dutyMessage});
   tableSheet(wb,"Combined Duty","ALL SCHEDULED DUTIES",ctx,["Sr. no.","Date","Day","MOD","Holiday group duty","Evening study","Weekly off"],
     daily.map((d,i)=>[i+1,reportDate(d.date),dayName(d.date),d.mod.map(a=>teacherCode(r,a.teacher)).join(", ")|| (d.holiday.length?"Group MOD":""),d.holiday.map(a=>assignmentLabel(r,a)+": "+teacherCode(r,a.teacher)).join("\n"),
       d.evening.map(a=>timeLabel(a)+" "+groupDescription(r,a.groups)+": "+teacherCode(r,a.teacher)).join("\n"),d.off.map(o=>teacherCode(r,o.teacher)).join(", ")]),
     [9,16,11,20,33,53,25],{signature:true});
+  tableSheet(wb,"Substitutions","DATED TEACHER COVER REGISTER",ctx,["Date","Time","Class / group","Activity","Subject / mode","Original teacher","Replacement teacher","Reason","Duty date"],
+    coverRows(r).map(({assignment:a,original,replacement,reason,dutyDate})=>[reportDate(a.date),timeLabel(a),groupDescription(r,a.groups),assignmentLabel(r,a),subjectName(r,a),teacherName(r,original),teacherName(r,replacement),reason,dutyDate?date(dutyDate):null]),
+    [16,17,30,20,20,30,30,26,16],{emptyMessage:ctx.recurring?dutyMessage:"No changed sessions recorded."});
   const workload:Value[][]=[];
   for(const scope of (ctx.recurring?["horizon"]:["horizon","week","month"]) as WorkloadScope[])for(const bucket of workloadBuckets(r,scope))for(const row of workloadRows(r,scope,bucket.id)){
     workload.push([scope==="horizon"?"Horizon total":scope==="week"?"Weekly":"Monthly",bucket.label,teacherName(r,row.id),designation(r,row.id),...workloadKinds.map(k=>row.counts[k]),row.assignedMinutes,row.peakDailyMinutes]);

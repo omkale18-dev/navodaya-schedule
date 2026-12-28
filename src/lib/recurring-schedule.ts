@@ -156,14 +156,21 @@ export function replacementCandidates(plan:Plan,result:SolveResult,key:Assignmen
   if(plan.planning_mode!=="operations")throw Error("Publish the dated weekly duty plan before making daily substitutions.");
   const selected=findAssignment(result,key), activity=plan.activities.find(a=>a.id===selected.activity);
   if(!activity)throw Error("Activity is not part of the approved plan.");
+  const intendedMode=activity.mode??(selected.kind==="class"?"teach":"supervise");
   const sameWeek=(a:Assignment)=>mondayOf(a.date)===mondayOf(selected.date);
   return plan.teachers.flatMap(t=>{
+    const qualified=(!activityTeacherPool(activity)||activityTeacherPool(activity)!.includes(t.id))&&
+      (intendedMode!=="teach"||!!selected.subject&&t.subjects.includes(selected.subject));
+    // A weekly-off revision can be moved to another approved free supervisor,
+    // or restored to real teaching by selecting a qualified substitute.
+    const revision=!qualified&&plan.policy?.allow_off_supervision===true&&intendedMode==="teach"&&
+      !activity.practical&&!activity.room&&(selected.kind==="class"||selected.kind==="remedial")&&t.roles.includes("remedial")&&
+      result.weekly_off.some(o=>o.teacher===(selected.replaced_teacher??selected.teacher)&&o.date===selected.date);
     if(!t.active||t.id===selected.teacher||t.unavailable_dates?.includes(selected.date)||
       result.weekly_off.some(o=>o.teacher===t.id&&o.date===selected.date)||
-      (activityTeacherPool(activity)&&!activityTeacherPool(activity)!.includes(t.id))||
+      (!qualified&&!revision)||
       (activity.gender&&activity.gender!==t.gender)||
-      (selected.kind!=="class"&&!t.roles.includes(selected.kind))||
-      ((selected.kind==="class"&&selected.mode!=="supervise"||selected.mode==="teach")&&(!selected.subject||!t.subjects.includes(selected.subject))))return [];
+      (selected.kind!=="class"&&!t.roles.includes(selected.kind)))return [];
     const assignments=result.assignments.filter(a=>a.teacher===t.id);
     const today=assignments.filter(a=>a.date===selected.date);
     // MOD is an all-day designation but can coexist with teaching/supervision.
@@ -178,16 +185,17 @@ export function replacementCandidates(plan:Plan,result:SolveResult,key:Assignmen
       let run=0,last=-1;
       for(const [start,end] of slots){run=start===last?run+1:1;last=end;if(run>3)return [];}
     }
-    return [{teacher:t.id,dailyClassPeriods:daily,weeklyActivityCount:weekly}];
-  }).sort((a,b)=>a.dailyClassPeriods-b.dailyClassPeriods||a.weeklyActivityCount-b.weeklyActivityCount||a.teacher.localeCompare(b.teacher));
+    return [{teacher:t.id,dailyClassPeriods:daily,weeklyActivityCount:weekly,mode:revision?"supervise" as const:intendedMode}];
+  }).sort((a,b)=>Number(a.mode==="supervise")-Number(b.mode==="supervise")||a.dailyClassPeriods-b.dailyClassPeriods||a.weeklyActivityCount-b.weeklyActivityCount||a.teacher.localeCompare(b.teacher));
 }
 
 export function substitute(plan:Plan,result:SolveResult,key:AssignmentKey,replacement:string):SolveResult {
   const selected=findAssignment(result,key);
-  if(!replacementCandidates(plan,result,key).some(t=>t.teacher===replacement))throw Error("That teacher is no longer an eligible replacement.");
+  const candidate=replacementCandidates(plan,result,key).find(t=>t.teacher===replacement);
+  if(!candidate)throw Error("That teacher is no longer an eligible replacement.");
   const next=structuredClone(result);
   next.assignments=next.assignments.map(a=>a.activity===selected.activity&&a.date===selected.date&&a.start===selected.start&&a.teacher===selected.teacher?
-    {...a,teacher:replacement,replaced_teacher:replacement===(a.replaced_teacher??selected.teacher)?undefined:a.replaced_teacher??selected.teacher}:a);
+    {...a,teacher:replacement,mode:candidate.mode,replaced_teacher:replacement===(a.replaced_teacher??selected.teacher)?undefined:a.replaced_teacher??selected.teacher}:a);
   next.status="FEASIBLE";
   const totals:NonNullable<SolveResult["workload"]>={};
   for(const a of next.assignments){const t=totals[a.teacher]??={};t[a.kind]=(t[a.kind]??0)+(a.kind==="class"?a.period_count:1);}

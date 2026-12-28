@@ -65,10 +65,13 @@ function TeachersPage() {
   const { data: teachers } = useSuspenseQuery(teachersQuery);
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
+  const [showInactive, setShowInactive] = useState(false);
+  const activeCount = teachers.filter(t=>t.is_active).length;
   const [editing, setEditing] = useState<Partial<Teacher> | null>(null);
   const [open, setOpen] = useState(false);
 
   const filtered = teachers.filter((t) => {
+    if (!showInactive && !t.is_active) return false;
     const s = search.toLowerCase();
     return (
       t.full_name.toLowerCase().includes(s) ||
@@ -134,7 +137,7 @@ function TeachersPage() {
       <header className="mb-6 flex items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Teachers</h1>
-          <p className="text-muted-foreground mt-1">{teachers.length} staff members</p>
+          <p className="text-muted-foreground mt-1">{activeCount} active staff members</p>
         </div>
         <Dialog
           open={open}
@@ -158,6 +161,7 @@ function TeachersPage() {
         </Dialog>
       </header>
 
+      <label className="flex items-center gap-2 text-sm mb-3"><input type="checkbox" checked={showInactive} onChange={e=>setShowInactive(e.target.checked)}/> Show archived/inactive staff ({teachers.length-activeCount})</label>
       <Input
         placeholder="Search by name, code, designation, subject..."
         value={search}

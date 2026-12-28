@@ -1,3 +1,4 @@
+-- Install after the school schema. For active directory behavior, also apply the latest active-school-directory migration after schedule migrations.
 -- Extend the existing atomic import RPC for explicitly reviewed whole-school Excel curricula.
 alter table public.class_subjects add column if not exists allocations jsonb not null default '[]'::jsonb;
 create or replace function public.import_school_data(draft jsonb) returns jsonb

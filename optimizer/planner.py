@@ -128,8 +128,9 @@ def build(snapshot):
     mod_by_day = defaultdict(list)
     teacher_duties = defaultdict(list)
     teacher_dates = defaultdict(list)
+    supervised_cover = {}
 
-    def add_candidate(a, tid, d, start, end, block=()):
+    def add_candidate(a, tid, d, start, end, block=(), supervision=False):
         aid, kind = a["id"], a["kind"]
         c = Candidate(aid, tid, d, start, end, tuple(block))
         if c in candidates:
@@ -142,7 +143,11 @@ def build(snapshot):
             qualifications=[subjects[s] for s in teachers[tid].get("subjects",[]) if s in subjects]
             if qualifications and all(s.get("demanding",demanding(s["name"])) for s in qualifications):
                 cost += 4  # prefer available non-demanding specialists for study supervision
+        if supervision:
+            cost += 100000000 * max(1, len(block))  # minimize missed specialist teaching first
         i = model.var(f"{aid}/{tid}/{d}/{start}", cost=cost)
+        if supervision:
+            supervised_cover[i] = (a["preferred_teacher"], d)
         candidates[c] = i
         by_activity[aid].append(i)
         teacher_dates[tid, d].append(i)
@@ -254,6 +259,20 @@ def build(snapshot):
                     if d not in teachers[tid].get("unavailable_dates", []):
                         add_candidate(a, tid, d, window[0][0], window[-1][1],
                                       window if kind == "class" else ())
+                # Optional, explicit weekly-off safety net: non-practical lessons
+                # become supervised subject revision, never unqualified teaching.
+                # The next constraint ties every such candidate to an earned off.
+                if (snapshot.get("planning_mode") == "operations"
+                        and policy.get("allow_off_supervision") is True
+                        and policy.get("educational_quality")
+                        and kind in {"class", "remedial"} and mode == "teach"
+                        and a.get("preferred_teacher") and not a.get("practical") and not a.get("room")):
+                    for tid in sorted(active - set(eligible) - {a["preferred_teacher"]}):
+                        t = teachers[tid]
+                        if ("remedial" in t.get("roles", []) and d not in t.get("unavailable_dates", [])
+                                and (not supervision_gender or t.get("gender") == supervision_gender)):
+                            add_candidate(a, tid, d, window[0][0], window[-1][1],
+                                          window if kind == "class" else (), supervision=True)
         lo = integer(a["min_count"], f"{aid}.min_count")
         hi = integer(a["max_count"], f"{aid}.max_count", lo)
         target = integer(a.get("target_count", (lo + hi + 1)//2), f"{aid}.target_count", lo, hi)
@@ -398,6 +417,9 @@ def build(snapshot):
         model.count(indices, hi=1, label=f"one compensatory credit per teacher/day {tid}/{d}")
         for i in teacher_dates[tid, d]:
             model.add([(v, 1) for v in indices] + [(i, 1)], hi=1, label=f"off availability {tid}/{d}")
+    for i, (original, d) in supervised_cover.items():
+        model.add([(i, 1)] + [(v, -1) for v in by_teacher_off[original, d]], hi=0,
+                  label=f"supervised revision only for earned off {original}/{d}")
     for lock in snapshot.get("locked_weekly_off", []):
         match = [v for key,v in off_vars.items()
                  if key == (lock["teacher"],lock["duty_date"],lock["date"])]
@@ -442,6 +464,7 @@ def build(snapshot):
                 model.add(weekly_counts[tid, week, kind] + [(peak, -1)], hi=-history[tid],
                           label=f"balanced workload {tid}/{week}/{kind}")
     add_quality(snapshot, model, candidates, periods)
+    model.supervised_cover = frozenset(supervised_cover)
     return model, candidates, off_vars
 
 
@@ -530,7 +553,7 @@ def result(snapshot, values, model, candidates, offs, status):
                     "teacher": c.teacher, "date": c.date, "start": c.start, "end": c.end,
                     "groups": activities[c.activity].get("groups", []),
                     "subject": activities[c.activity].get("subject"),
-                    "mode": activities[c.activity].get("mode", "teach" if activities[c.activity]["kind"] == "class" else "supervise"),
+                    "mode": "supervise" if i in getattr(model, "supervised_cover", ()) else activities[c.activity].get("mode", "teach" if activities[c.activity]["kind"] == "class" else "supervise"),
                     "period_count": len(c.periods)} for c, i in candidates.items() if values[i]]
     weekly_off = [{"teacher": tid, "duty_date": duty_date, "date": d}
                   for (tid,duty_date,d), i in offs.items() if values[i]]

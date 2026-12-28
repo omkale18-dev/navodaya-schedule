@@ -20,6 +20,16 @@ do $$ declare d jsonb; cid uuid; sid uuid; mid uuid; begin
     if sqlerrm <> 'No reviewed eligible teacher pool' then raise; end if;
   end;
   if not exists(select 1 from public.class_subjects where class_id=cid and periods_per_week=6) then raise exception 'Failed import changed existing curriculum'; end if;
+  -- A complete reviewed import is authoritative for new plans, not destructive.
+  insert into public.classes(name,group_type) values ('OLD-CLASS','Junior');
+  insert into public.subjects(name,subject_type) values ('OLD SUBJECT','Core');
+  insert into public.teachers(code,full_name,designation,category,subject) values ('OLD-STAFF','Old staff','TGT','TGT','OLD SUBJECT');
+  perform public.import_school_data(d || '{"use_uploaded_roster":true}');
+  if exists(select 1 from public.classes where name='OLD-CLASS' and is_active)
+    or exists(select 1 from public.subjects where name='OLD SUBJECT' and is_active)
+    or exists(select 1 from public.teachers where code='OLD-STAFF' and is_active)
+  then raise exception 'Non-imported records retained as active'; end if;
+  if not exists(select 1 from public.classes where name='OLD-CLASS') then raise exception 'Archived record was deleted'; end if;
 end $$;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true);
 do $$ begin

@@ -46,15 +46,25 @@ def verify_output(snapshot, out):
     workloads = defaultdict(Counter)
     used = set()
     assignments_on_day = set()
+    actual_offs={(o["teacher"],o["date"]) for o in out["weekly_off"]}
     for row in out["assignments"]:
         aid, tid, d, start, end = (row[k] for k in ("activity","teacher","date","start","end"))
         a, t = activities[aid], teachers[tid]
         kind = a["kind"]
         assert row["kind"] == kind and row["subject"] == a.get("subject")
         assert row["groups"] == a.get("groups", [])
-        assert row["mode"] == a.get("mode", "teach" if kind == "class" else "supervise")
+        intended_mode=a.get("mode", "teach" if kind == "class" else "supervise")
+        revision=(row["mode"]=="supervise" and intended_mode=="teach")
+        if revision:
+            assert snapshot.get("planning_mode")=="operations" and policy.get("allow_off_supervision") is True
+            assert policy.get("educational_quality") and kind in {"class","remedial"}
+            assert not a.get("practical") and not a.get("room") and "remedial" in t.get("roles",[])
+            assert (a.get("preferred_teacher"),d) in actual_offs and tid!=a.get("preferred_teacher")
+        else:
+            assert row["mode"] == intended_mode
         assert t.get("active", True) and d not in t.get("unavailable_dates", [])
-        assert tid in a.get("eligible_teachers", a.get("grade_pool", teachers))
+        if not revision:
+            assert tid in a.get("eligible_teachers", a.get("grade_pool", teachers))
         assert d in a.get("dates", teaching) and d in calendar
         assert 0 <= start < end <= 1440
         assert kind == "class" or kind in t.get("roles", [])
@@ -142,6 +152,17 @@ def verify_output(snapshot, out):
         from .quality import audit_quality
         if snapshot.get("planning_mode")=="routine":
             assert audit_quality(snapshot,out["assignments"]) == out.get("quality")
+        demanding_slots=defaultdict(set)
+        for row in out["assignments"]:
+            if row["kind"]=="class" and row.get("subject") and subjects[row["subject"]].get("demanding",demanding(subjects[row["subject"]]["name"])):
+                for gid in row["groups"]:
+                    demanding_slots[gid,row["date"]].update(p for p in periods[groups[gid]["band"]] if row["start"]<=p[0] and p[1]<=row["end"])
+        for slots in demanding_slots.values():
+            run,last=0,None
+            for start,end in sorted(slots):
+                run=run+1 if start==last else 1
+                assert run<=policy.get("max_demanding",3)
+                last=end
     for a in activities.values():
         assert a["min_count"] <= activity_counts[a["id"]] <= a["max_count"], a["id"]
     for choice in snapshot.get("choice_sets",[]):

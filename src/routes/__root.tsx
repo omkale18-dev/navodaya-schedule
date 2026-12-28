@@ -85,7 +85,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     if (!access) throw redirect({ to: "/login" });
     if (
       access.role !== "admin" &&
-      ["/teachers", "/classes", "/subjects", "/import", "/generate"].includes(location.pathname)
+      ["/teachers", "/classes", "/subjects", "/import", "/generate", "/operations"].includes(location.pathname)
     ) {
       throw redirect({ to: "/" });
     }
@@ -141,3 +141,4 @@ function RootComponent() {
     </QueryClientProvider>
   );
 }
+

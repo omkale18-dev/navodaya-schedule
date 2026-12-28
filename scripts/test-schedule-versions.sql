@@ -2,6 +2,7 @@
 -- Run after migrations on a disposable Postgres test database.
 insert into auth.users(id) values ('00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000002');
 insert into public.school_members(user_id,role) values ('00000000-0000-0000-0000-000000000001','admin'),('00000000-0000-0000-0000-000000000002','staff');
+insert into public.academic_years(year_label,is_active) values ('TEST-YEAR',true);
 select id as year_id from public.academic_years where is_active limit 1 \gset
 set role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
@@ -53,29 +54,3 @@ do $$ begin
   if (select count(*) from public.schedule_versions where status='published')<>1 then raise exception 'Invalid publish state'; end if;
   if (select count(*) from public.timetable_slots)<>0 then raise exception 'Legacy timetable changed'; end if;
 end $$;
-
--- Fresh-install import RPC acceptance, in a rolled-back transaction.
-begin;
-set local role authenticated;
-select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
-select public.import_school_data('{
-  "teachers":[{"code":"CI-DIR-A","full_name":"Synthetic Directory A","designation":"Test","category":"TGT","subject":"Test A","max_main_periods":30,"max_remedial":4,"max_evening":3},{"code":"CI-DIR-B","full_name":"Synthetic Directory B","designation":"Test","category":"TGT","subject":"Test B","max_main_periods":30,"max_remedial":4,"max_evening":3}],
-  "classes":[{"name":"CI-DIR-CLASS","group_type":"Senior","display_order":99}],
-  "subjects":[{"name":"CI-DIR-SUBJECT-A","subject_type":"Core","applicable_groups":["Senior"]},{"name":"CI-DIR-SUBJECT-B","subject_type":"Core","applicable_groups":["Senior"]}],
-  "mappings":[{"class_name":"CI-DIR-CLASS","subject_name":"CI-DIR-SUBJECT-A","teacher_code":"CI-DIR-A","periods_per_week":2,"parallel_group":"test"},{"class_name":"CI-DIR-CLASS","subject_name":"CI-DIR-SUBJECT-B","teacher_code":"CI-DIR-B","periods_per_week":2,"parallel_group":"test"}]
-}'::jsonb);
-do $$ begin
-  if (select count(*) from public.class_subjects m join public.classes c on c.id=m.class_id where c.name='CI-DIR-CLASS' and m.periods_per_week=2 and jsonb_array_length(m.allocations)=1 and m.allocations->0->>'parallel_group'='test') <> 2 then
-    raise exception 'Imported class-subject allocations were not preserved';
-  end if;
-end $$;
-select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true);
-do $$ begin
-  begin
-    perform public.import_school_data('{"teachers":[],"classes":[],"subjects":[],"mappings":[]}'::jsonb);
-    raise exception 'Staff imported data';
-  exception when others then
-    if sqlerrm <> 'Administrator access required' then raise; end if;
-  end;
-end $$;
-rollback;

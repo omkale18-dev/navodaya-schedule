@@ -73,6 +73,7 @@ const groupColor: Record<string, string> = {
 function ClassesPage() {
   const { data: classes } = useSuspenseQuery(classesQuery);
   const { data: teachers } = useSuspenseQuery(teachersQuery);
+  const activeTeachers=teachers.filter(t=>t.is_active);
   const { data: subjects } = useSuspenseQuery(subjectsQuery);
   const { data: classSubjects } = useSuspenseQuery(classSubjectsQuery);
   const qc = useQueryClient();
@@ -208,7 +209,7 @@ function ClassesPage() {
           <ClassDialog
             editing={editingClass}
             setEditing={setEditingClass}
-            teachers={teachers}
+            teachers={activeTeachers}
             onSave={(row) => saveClass.mutate(row)}
             saving={saveClass.isPending}
           />
@@ -322,7 +323,7 @@ function ClassesPage() {
                 editing={editingMapping}
                 setEditing={setEditingMapping}
                 subjects={subjects}
-                teachers={teachers}
+                teachers={activeTeachers}
                 onSave={(row) => saveMapping.mutate(row)}
                 saving={saveMapping.isPending}
               />

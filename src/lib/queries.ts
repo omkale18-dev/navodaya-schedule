@@ -15,7 +15,7 @@ export const classesQuery = queryOptions({
   queryKey: ["classes"],
   queryFn: () =>
     (async () => {
-      const { data, error } = await supabase.from("classes").select("*").order("display_order");
+      const { data, error } = await supabase.from("classes").select("*").eq("is_active", true).order("display_order");
       if (error) throw error;
       return data;
     })(),
@@ -25,7 +25,7 @@ export const subjectsQuery = queryOptions({
   queryKey: ["subjects"],
   queryFn: () =>
     (async () => {
-      const { data, error } = await supabase.from("subjects").select("*").order("name");
+      const { data, error } = await supabase.from("subjects").select("*").eq("is_active", true).order("name");
       if (error) throw error;
       return data;
     })(),
@@ -126,3 +126,4 @@ export async function readScheduleVersion(id: string) {
   if (error) throw error;
   return data as unknown as import("./schedule-plan").Draft & { master_revision: string; base_published_id: string | null };
 }
+

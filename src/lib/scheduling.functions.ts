@@ -57,7 +57,7 @@ export const prepareSchedulePlan = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => {
     const d = object(data);
     return { year: uuid(d.year), monday: inputText(d.monday, 10), reusePublished: d.reusePublished === true,
-      mode:d.mode==="routine"?"routine":d.mode==="operations"?"operations":"legacy" };
+      mode:d.mode==="routine"?"routine":d.mode==="operations"?"operations":"legacy", allowOffSupervision:d.allowOffSupervision===true };
   })
   .handler(async ({ data, context }) => {
     const master = await masterFor(context, data.year);
@@ -73,8 +73,11 @@ export const prepareSchedulePlan = createServerFn({ method: "POST" })
       }
       return {...proposal,revision:master.revision,publishedId:master.published_id};
     }
-    if(data.mode==="operations")return {plan:await operationsFor(context,data.year,master,data.monday),
-      warnings:["Regular lesson times, subjects and student groups are fixed. Duty rotation and earned offs may change the teacher where qualified coverage is needed."],revision:master.revision,publishedId:master.published_id};
+    if(data.mode==="operations"){
+      const plan=await operationsFor(context,data.year,master,data.monday);
+      if(data.allowOffSupervision)plan.policy={...plan.policy,allow_off_supervision:true};
+      return {plan,warnings:["Regular lesson times, subjects and student groups are fixed. Duty rotation and earned offs may change the teacher where qualified coverage is needed.",...(data.allowOffSupervision?["Approved backup: supervised revision for unavoidable weekly-off cover. These sessions are not specialist teaching; review them before publishing."]:[])],revision:master.revision,publishedId:master.published_id};
+    }
     if (data.reusePublished) {
       if (!master.published_id) throw new Error("Publish a schedule before reusing its setup.");
       const { data: saved, error } = await context.supabase.from("schedule_versions").select("snapshot,result,master_revision").eq("id", master.published_id).eq("academic_year_id", data.year).eq("status", "published").single();
@@ -105,13 +108,22 @@ export const generateScheduleDraft = createServerFn({ method: "POST" })
     if(submitted.planning_mode==="operations"){
       const monday=submitted.calendar.filter(d=>d.teaching).map(d=>d.id).sort()[0];
       candidate=await operationsFor(context,data.year,master,monday);
+      if(submitted.policy?.allow_off_supervision===true)candidate.policy={...candidate.policy,allow_off_supervision:true};
       if(canonical(candidate)!==canonical(submitted))throw Error("Weekly setup changed. Prepare duties again from the regular timetable.");
     }
     const plan = validatePlan(candidate, master.data);
     const { requestSolve } = await import("./scheduling-transport.server");
-    const result = await requestSolve(plan);
+    // Even with approved backup supervision, try qualified teaching first.
+    // Only a proven infeasible strict model or a time-limited search without
+    // a verified schedule can trigger the explicitly approved fallback.
+    let result: SolveResult;
+    if(plan.planning_mode==="operations"&&plan.policy?.allow_off_supervision===true){
+      const strict=structuredClone(plan);delete strict.policy!.allow_off_supervision;
+      result=await requestSolve(strict);
+      if(["INFEASIBLE","UNKNOWN"].includes(result.status))result=await requestSolve(plan);
+    }else result=await requestSolve(plan);
     if (!["OPTIMAL", "FEASIBLE"].includes(result.status)) {
-      return { id: null, result, message: result.message ?? "No verified schedule was found. Existing timetable unchanged." };
+      return { id: null, result, message: (result.message ?? "No verified schedule was found. Existing timetable unchanged.")+(plan.planning_mode==="operations"&&!plan.policy?.allow_off_supervision?" If qualified weekly-off cover is impossible, return to Setup and explicitly allow supervised revision as a last resort.":"") };
     }
     if(plan.planning_mode==="routine"&&result.quality?.version!==1)throw Error("The revised educational checks were not returned. Restart the updated scheduler; no draft was saved.");
     if(plan.planning_mode)result.schedule_kind=plan.planning_mode;

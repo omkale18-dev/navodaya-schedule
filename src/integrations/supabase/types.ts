@@ -92,6 +92,7 @@ export type Database = {
       };
       classes: {
         Row: {
+          is_active: boolean;
           class_teacher_id: string | null;
           display_order: number;
           group_type: Database["public"]["Enums"]["class_group"];
@@ -100,6 +101,7 @@ export type Database = {
           stream: string;
         };
         Insert: {
+          is_active?: boolean;
           class_teacher_id?: string | null;
           display_order?: number;
           group_type: Database["public"]["Enums"]["class_group"];
@@ -108,6 +110,7 @@ export type Database = {
           stream?: string;
         };
         Update: {
+          is_active?: boolean;
           class_teacher_id?: string | null;
           display_order?: number;
           group_type?: Database["public"]["Enums"]["class_group"];
@@ -127,6 +130,7 @@ export type Database = {
       };
       subjects: {
         Row: {
+          is_active: boolean;
           applicable_groups: string[];
           id: string;
           is_parallel: boolean;
@@ -135,6 +139,7 @@ export type Database = {
           subject_type: Database["public"]["Enums"]["subject_type"];
         };
         Insert: {
+          is_active?: boolean;
           applicable_groups?: string[];
           id?: string;
           is_parallel?: boolean;
@@ -143,6 +148,7 @@ export type Database = {
           subject_type?: Database["public"]["Enums"]["subject_type"];
         };
         Update: {
+          is_active?: boolean;
           applicable_groups?: string[];
           id?: string;
           is_parallel?: boolean;

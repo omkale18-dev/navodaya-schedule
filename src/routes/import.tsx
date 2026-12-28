@@ -317,7 +317,7 @@ export function ImportPage() {
             <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">{historical.warnings.map(w=><li key={w}>{w}</li>)}</ul>
             {errors.length>0 && <Alert variant="destructive"><AlertTitle>Resolve before importing</AlertTitle><AlertDescription>{errors.join("; ")}</AlertDescription></Alert>}
             <label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={useRoster} disabled={importing} onChange={e=>{setUseRoster(e.target.checked);setReviewed(false);}} />
-              Use only uploaded staff for new schedules (other teacher records are kept but made inactive).
+              Use only uploaded teachers, classes and subjects for new schedules (other records become inactive; saved schedules stay intact).
             </label>
             <label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={reviewed} disabled={importing} onChange={e=>setReviewed(e.target.checked)} />
               I reviewed the workbook, teacher pools and proposed limits. Replace weekly subject requirements for these classes. Saved schedules remain unchanged.
@@ -330,7 +330,7 @@ export function ImportPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Save these records to the school database?</AlertDialogTitle>
             <AlertDialogDescription>
-              {historical ? `Import ${historical.teachers.length} teachers, ${historical.classes.length} classes and ${historical.subjects.length} subjects? This replaces curriculum for the uploaded classes and resets uploaded staff planning limits to the reviewed proposals. ${useRoster?"Other staff become inactive. ":""}Saved schedules remain unchanged.` :
+              {historical ? `Import ${historical.teachers.length} teachers, ${historical.classes.length} classes and ${historical.subjects.length} subjects? This replaces curriculum for the uploaded classes and resets uploaded staff planning limits to the reviewed proposals. ${useRoster?"Other teachers, classes and subjects become inactive. ":""}Saved schedules remain unchanged.` :
                 `Import ${draft?.teachers.length} teachers and ${draft?.classes.length} classes? Matching short forms update teacher names. Existing classes are kept.`}
             </AlertDialogDescription>
           </AlertDialogHeader>

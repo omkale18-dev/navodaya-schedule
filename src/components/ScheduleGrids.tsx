@@ -1,13 +1,14 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Card } from "@/components/ui/card";
+import { CoverRegister } from "./CoverRegister";
 import { Button } from "@/components/ui/button";
 import type { SolveResult } from "@/lib/schedule-plan";
 import { assignmentLabel, buildGrid, combinedDuties, scheduleDayLabel, groupDescription, reportClasses,
-  reportDates, teacherIds, teacherName, teachingDates, timeLabel, type ReportScope } from "@/lib/schedule-views";
+  reportDates, teacherIds, teacherName, teachingDates, timeLabel, subjectName, type ReportScope } from "@/lib/schedule-views";
 
 const field="block h-9 rounded-md border border-input bg-background px-2 text-sm max-w-full";
-type Mode = ReportScope|"duties"|"details";
-const modes: {id:Mode;label:string}[]=[{id:"class",label:"Class-wise"},{id:"teacher",label:"Teacher-wise"},{id:"day",label:"Day-wise"},{id:"duties",label:"Combined duties"},{id:"details",label:"Activity details"}];
+type Mode = ReportScope|"remedial"|"evening"|"duties"|"cover"|"details";
+const modes: {id:Mode;label:string}[]=[{id:"class",label:"Class-wise"},{id:"teacher",label:"Teacher-wise"},{id:"day",label:"Day-wise"},{id:"remedial",label:"Remedial"},{id:"evening",label:"Evening study"},{id:"duties",label:"Combined duties"},{id:"cover",label:"Weekly off & cover"},{id:"details",label:"Activity details"}];
 
 export function ScheduleGrids({result,details,editable}: {result:SolveResult;details:ReactNode;editable?:boolean}) {
   const [mode,setMode]=useState<Mode>("class");
@@ -24,6 +25,11 @@ export function ScheduleGrids({result,details,editable}: {result:SolveResult;det
   return <div className="space-y-4">
     <div className="flex flex-wrap gap-2" aria-label="Report views">{modes.filter(m=>result.schedule_kind!=="routine"||m.id!=="duties").map(m=><Button key={m.id} size="sm" variant={mode===m.id?"default":"outline"} aria-pressed={mode===m.id} onClick={()=>setMode(m.id)}>{m.id==="details"&&editable?"Activity details & locks":m.label}</Button>)}</div>
     {mode==="details"&&details}
+    {mode==="cover"&&<CoverRegister result={result}/>}
+    {(mode==="remedial"||mode==="evening")&&<Card className="p-4 space-y-3">
+      <div className="flex flex-wrap gap-2 justify-between items-center"><h2 className="font-semibold">{mode==="remedial"?"Remedial & supervised study":"Evening study supervision"}</h2><select aria-label="Filter by day" className={field} value={day} onChange={e=>setDate(e.target.value)}>{dates.map(d=><option key={d} value={d}>{scheduleDayLabel(result,d)}</option>)}</select></div>
+      <div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead className="bg-muted"><tr>{["Time","Class / group","Activity","Teacher"].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{result.assignments.filter(a=>a.kind===mode&&a.date===day).sort((a,b)=>a.start-b.start).map(a=><tr key={a.activity+":"+a.teacher} className="border-t"><td className="p-2 whitespace-nowrap">{timeLabel(a)}</td><td className="p-2">{groupDescription(result,a.groups)}</td><td className="p-2">{subjectName(result,a)||"Supervision"}</td><td className="p-2">{teacherName(result,a.teacher)}</td></tr>)}{!result.assignments.some(a=>a.kind===mode&&a.date===day)&&<tr><td colSpan={4} className="p-3 text-muted-foreground">No sessions scheduled on this day.</td></tr>}</tbody></table></div>
+    </Card>}
     {mode==="duties"&&<Card className="overflow-x-auto p-0"><table className="w-full text-left text-sm"><thead className="bg-muted"><tr>{["Date","MOD","Holiday group duty","Evening study","Weekly off"].map(x=><th key={x} className="p-3">{x}</th>)}</tr></thead><tbody>{combinedDuties(result).map(d=><tr key={d.date} className="border-t align-top">
       <th className="p-3 whitespace-nowrap font-medium">{scheduleDayLabel(result,d.date)}</th>
       <td className="p-3">{d.mod.map(a=>teacherName(result,a.teacher)).join(", ")||(d.holiday.length?"Group MOD":"—")}</td>

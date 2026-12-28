@@ -8,14 +8,14 @@ const bytes=await built.xlsx.writeBuffer();
 assert(bytes.byteLength>5000);
 const wb=new ExcelJS.Workbook();
 await wb.xlsx.load(bytes);
-assert.deepEqual(wb.worksheets.map(w=>w.name),["Class TT","Teacher TT","Day-wise TT","Remedial","Evening Study","MOD Duty","Holiday Duty","Weekly Off","Combined Duty","Workload","Assignments"]);
+assert.deepEqual(wb.worksheets.map(w=>w.name),["Class TT","Teacher TT","Day-wise TT","Remedial","Evening Study","MOD Duty","Holiday Duty","Weekly Off","Combined Duty","Substitutions","Workload","Assignments"]);
 function values(name){return wb.getWorksheet(name).getSheetValues().filter(Boolean).map(row=>row.slice(1));}
 const includes=(name,text)=>values(name).some(row=>row.some(v=>typeof v==="string"&&v.includes(text)));
 for(const sheet of wb.worksheets){
  assert(sheet.getCell("A1").text.includes("JAWAHAR NAVODAYA"));
  assert(sheet.getCell("A3").text.includes("DRAFT"));
  assert(sheet.pageSetup.printArea);
- assert.equal(sheet.pageSetup.fitToWidth,1);
+ if(sheet.name.endsWith("TT")){assert.equal(sheet.pageSetup.fitToPage,false);assert(sheet.pageSetup.scale>=75&&sheet.pageSetup.scale<=100);}else assert.equal(sheet.pageSetup.fitToWidth,1);
 }
 assert.equal(wb.getWorksheet("Class TT").pageSetup.paperSize,8);
 assert.equal(wb.getWorksheet("MOD Duty").pageSetup.paperSize,9);
@@ -40,4 +40,16 @@ const old=structuredClone(fixture);delete old.report_metadata;
 const oldWorkbook=buildScheduleWorkbook(old,{...ctx,status:"archived"});
 assert(oldWorkbook.getWorksheet("Class TT").getSheetValues().flat().some(v=>typeof v==="string"&&v.includes("Older saved version")));
 assert(oldWorkbook.getWorksheet("Class TT").getCell("A3").text.includes("ARCHIVED"));
-console.log("PASS: Excel XLSX write/reopen, all 11 sheets, dated/styled print settings, exact assignments, blocks, signatures, weekly/monthly workload and historical fallback");
+console.log("PASS: Excel XLSX write/reopen, all 12 sheets, dated/styled print settings, exact assignments, blocks, signatures, weekly/monthly workload and historical fallback");
+
+const covered=structuredClone(fixture);
+covered.schedule_kind="operations";
+const lesson=covered.assignments.find(a=>a.activity==="junior-p2");
+lesson.replaced_teacher="t3";
+const coverWorkbook=buildScheduleWorkbook(covered,ctx);
+const coverSheet=coverWorkbook.getWorksheet("Substitutions");
+assert.equal(coverSheet.getCell("F5").text,"T3 — Teacher Three");
+assert.equal(coverSheet.getCell("G5").text,"T1 — Teacher One");
+assert.equal(coverSheet.getCell("H5").text,"Compensatory weekly off");
+assert.equal(coverSheet.getCell("I5").value.toISOString().slice(0,10),holiday);
+console.log("PASS: explicit original/replacement and weekly-off reason in cover register");

@@ -12,7 +12,7 @@ import {
   Activity,
   Wand2,
   Calendar,
-  Download,
+  ClipboardList,
   UploadCloud,
   LogOut,
 } from "lucide-react";
@@ -24,10 +24,10 @@ const nav = [
   { to: "/classes", label: "Classes", icon: GraduationCap },
   { to: "/subjects", label: "Subjects", icon: BookOpen },
   { to: "/import", label: "Import", icon: UploadCloud },
-  { to: "/workload", label: "Workload", icon: Activity },
   { to: "/generate", label: "Generate", icon: Wand2 },
   { to: "/timetable", label: "Timetable", icon: Calendar },
-  { to: "/export", label: "Export", icon: Download },
+  { to: "/operations", label: "Weekly duties & cover", icon: ClipboardList },
+  { to: "/workload", label: "Workload & reports", icon: Activity },
 ];
 
 export function AppLayout() {
@@ -99,9 +99,10 @@ export function AppLayout() {
           </Button>
         </div>
       </aside>
-      <main className="flex-1 overflow-auto">
+      <main className="min-w-0 flex-1 overflow-auto">
         <Outlet />
       </main>
     </div>
   );
 }
+

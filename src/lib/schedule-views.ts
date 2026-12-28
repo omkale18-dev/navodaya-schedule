@@ -17,7 +17,7 @@ export const assignmentLabel = (r:SolveResult,a:Assignment) => r.activity_labels
 export const teacherName = (r:SolveResult,id:string) => r.teacher_labels?.[id]??r.report_metadata?.teachers.find(t=>t.id===id)?.full_name??id;
 export const teacherCode = (r:SolveResult,id:string) => r.report_metadata?.teachers.find(t=>t.id===id)?.code??teacherName(r,id).split(" — ")[0];
 export const designation = (r:SolveResult,id:string) => r.report_metadata?.teachers.find(t=>t.id===id)?.designation??"";
-export const subjectName = (r:SolveResult,a:Assignment) => a.subject?r.subject_labels?.[a.subject]??a.subject:(a.kind==="remedial"||a.kind==="class"&&a.mode==="supervise")?"Supervised study":"";
+export const subjectName = (r:SolveResult,a:Assignment) => a.subject?(r.subject_labels?.[a.subject]??a.subject)+(a.mode==="supervise"?" · supervised revision":""):(a.kind==="remedial"||a.kind==="class"&&a.mode==="supervise")?"Supervised study":"";
 export const groupName = (r:SolveResult,id:string) => r.group_labels?.[id]??id;
 const unique = <T,>(a:T[])=>[...new Set(a)];
 export const reportDates = (r:SolveResult) => unique([...(r.report_metadata?.calendar.map(d=>d.id)??[]),...r.assignments.map(a=>a.date),...r.weekly_off.flatMap(o=>[o.date,o.duty_date])]).sort();
@@ -95,21 +95,23 @@ function academicColumns(r:SolveResult,groups?:string[]) {
 const extras:GridColumn[]=[{key:"remedial",label:"Remedial"},{key:"evening",label:"Evening study"}];
 const dutyColumn:GridColumn={key:"duties",label:"Duty / weekly off"};
 const countLabel=(a:Assignment)=>a.period_count>1?" ("+a.period_count+"-period block)":"";
-function classText(r:SolveResult,a:Assignment,ids:string[]){
-  const qualifier=ids.every(g=>a.groups.includes(g))?"":"\n"+groupDescription(r,a.groups.filter(g=>ids.includes(g)));
-  return (a.kind==="evening"?"Supervision":subjectName(r,a))+" ("+teacherCode(r,a.teacher)+")"+(a.replaced_teacher?" · cover for "+teacherCode(r,a.replaced_teacher):"")+countLabel(a)+qualifier;
+function classText(r:SolveResult,a:Assignment,ids:string[],compact=false){
+  let description=groupDescription(r,a.groups.filter(g=>ids.includes(g)));
+  if(compact){const c=reportClasses(r).find(c=>ids.every(g=>c.groups.includes(g)));if(c&&description.startsWith(c.name+" "))description=description.slice(c.name.length+1);}
+  const qualifier=ids.every(g=>a.groups.includes(g))?"":compact?" · "+description:"\n"+description;
+  return (a.kind==="evening"?"Supervision":subjectName(r,a))+" ("+teacherCode(r,a.teacher)+")"+(a.replaced_teacher?(compact?" for ":" · cover for ")+teacherCode(r,a.replaced_teacher):"")+(compact&&a.period_count>1?" ×"+a.period_count:countLabel(a))+qualifier;
 }
 const teacherText=(r:SolveResult,a:Assignment)=>groupDescription(r,a.groups)+"\n"+subjectName(r,a)+countLabel(a)+(a.replaced_teacher?" · cover for "+teacherCode(r,a.replaced_teacher):"");
-function formatSessions(r:SolveResult,as:Assignment[],kind:"remedial"|"evening",groups?:string[]) {
+function formatSessions(r:SolveResult,as:Assignment[],kind:"remedial"|"evening",groups?:string[],compact=false) {
   return as.filter(a=>a.kind===kind).sort((a,b)=>a.start-b.start||a.teacher.localeCompare(b.teacher)).map(a=>
-    timeLabel(a)+"\n"+(groups?classText(r,a,groups):groupDescription(r,a.groups)+(kind==="remedial"?"\n"+subjectName(r,a):""))
-  ).join("\n\n");
+    timeLabel(a)+(compact?" ":"\n")+(groups?classText(r,a,groups,compact):groupDescription(r,a.groups)+(kind==="remedial"?(compact?" · ":"\n")+subjectName(r,a):""))
+  ).join(compact?"\n":"\n\n");
 }
 function duties(r:SolveResult,as:Assignment[],teacher:string,date:string){
   return [...as.filter(a=>a.kind==="mod"||a.kind==="holiday_duty").map(a=>assignmentLabel(r,a)+(a.kind==="holiday_duty"?" "+timeLabel(a):"")),
     ...r.weekly_off.filter(o=>o.teacher===teacher&&o.date===date).map(o=>"Weekly off (duty "+o.duty_date+")")].join("\n");
 }
-export function buildGrid(r:SolveResult,scope:ReportScope,id:string):ReportGrid {
+export function buildGrid(r:SolveResult,scope:ReportScope,id:string,compact=false):ReportGrid {
   const classes=reportClasses(r),cls=classes.find(c=>c.id===id);
   const groups=scope==="class"?cls?.groups??[]:undefined;
   const columns=[...academicColumns(r,groups),...extras,...(scope==="class"?[]:[dutyColumn])];
@@ -119,9 +121,9 @@ export function buildGrid(r:SolveResult,scope:ReportScope,id:string):ReportGrid 
     const as=r.assignments.filter(a=>a.date===s.date&&(groups?classRelevant(a,groups):a.teacher===s.id));
     const cells=columns.map(c=>{
       if(c.gap)return "";
-      if(c.key==="remedial"||c.key==="evening")return formatSessions(r,as,c.key,groups);
+      if(c.key==="remedial"||c.key==="evening")return formatSessions(r,as,c.key,groups,compact);
       if(c.key==="duties")return duties(r,as,s.id,s.date);
-      return as.filter(a=>a.kind==="class"&&assignmentSlots(r,a).some(w=>w.key===c.key)).map(a=>groups?classText(r,a,groups):teacherText(r,a)).join("\n\n");
+      return as.filter(a=>a.kind==="class"&&assignmentSlots(r,a).some(w=>w.key===c.key)).map(a=>groups?classText(r,a,groups,compact):compact?teacherText(r,a).replaceAll(" (2-period block)"," ×2").replaceAll(" · cover for "," for "):teacherText(r,a)).join(compact?"\n":"\n\n");
     });
     return {key:scope==="day"?s.id:s.date,label:s.label,detail:s.detail,cells};
   });
@@ -155,4 +157,14 @@ export function combinedDuties(r:SolveResult){
     const as=r.assignments.filter(a=>a.date===date);
     return {date,mod:as.filter(a=>a.kind==="mod"),holiday:as.filter(a=>a.kind==="holiday_duty"),evening:as.filter(a=>a.kind==="evening"),off:r.weekly_off.filter(o=>o.date===date)};
   });
+}
+
+// A replacement is a dated change from the regular teacher, not a new lesson.
+// Only identify weekly-off coverage when the saved entitlement actually matches.
+export function coverRows(r:SolveResult){
+  return r.assignments.filter(a=>a.replaced_teacher&&a.replaced_teacher!==a.teacher).map(a=>{
+    const original=a.replaced_teacher!;
+    const off=r.weekly_off.find(o=>o.teacher===original&&o.date===a.date);
+    return {assignment:a,original,replacement:a.teacher,reason:off?"Compensatory weekly off":"Other dated cover",dutyDate:off?.duty_date};
+  }).sort((a,b)=>a.assignment.date.localeCompare(b.assignment.date)||a.assignment.start-b.assignment.start||a.original.localeCompare(b.original));
 }

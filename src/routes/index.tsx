@@ -1,82 +1,27 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { teachersQuery, classesQuery, academicYearsQuery } from "@/lib/queries";
+import { createFileRoute, Link, useRouteContext } from "@tanstack/react-router";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { teachersQuery, classesQuery, subjectsQuery, academicYearsQuery, publishedScheduleQuery } from "@/lib/queries";
 import { Card } from "@/components/ui/card";
-import { Users, GraduationCap, Calendar, AlertCircle } from "lucide-react";
-import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 
-export const Route = createFileRoute("/")({
-  loader: ({ context }) => {
-    context.queryClient.ensureQueryData(teachersQuery);
-    context.queryClient.ensureQueryData(classesQuery);
-    context.queryClient.ensureQueryData(academicYearsQuery);
-  },
-  component: Dashboard,
-});
-
-function Dashboard() {
-  const { data: teachers } = useSuspenseQuery(teachersQuery);
-  const { data: classes } = useSuspenseQuery(classesQuery);
-  const { data: years } = useSuspenseQuery(academicYearsQuery);
-  const active = years.find((y) => y.is_active) ?? years[0];
-
-  const stats = [
-    { label: "Teachers", value: teachers.length, icon: Users, to: "/teachers" },
-    { label: "Classes", value: classes.length, icon: GraduationCap, to: "/classes" },
-    { label: "Academic Year", value: active?.year_label ?? "—", icon: Calendar, to: "/generate" },
-    { label: "Last Published / Generated", value: active?.generated_date ? new Date(active.generated_date).toLocaleDateString() : "Never", icon: AlertCircle, to: "/generate" },
-  ];
-
-  return (
-    <div className="p-8 max-w-7xl mx-auto">
-      <header className="mb-8">
-        <h1 className="text-3xl font-semibold tracking-tight">Dashboard</h1>
-        <p className="text-muted-foreground mt-1">
-          PM Shri School Jawahar Navodaya Vidyalaya, Satara · Academic Year {active?.year_label}
-        </p>
-      </header>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-        {stats.map((s) => (
-          <Link key={s.label} to={s.to}>
-            <Card className="p-5 hover:shadow-md transition-shadow cursor-pointer">
-              <div className="flex items-start justify-between">
-                <div>
-                  <div className="text-sm text-muted-foreground">{s.label}</div>
-                  <div className="text-2xl font-semibold mt-1">{s.value}</div>
-                </div>
-                <s.icon className="h-5 w-5 text-primary" />
-              </div>
-            </Card>
-          </Link>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Card className="p-6">
-          <h2 className="font-semibold mb-2">Quick Start</h2>
-          <p className="text-sm text-muted-foreground mb-4">
-            Review your data, then generate the timetable.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button asChild variant="outline" size="sm"><Link to="/teachers">Teachers</Link></Button>
-            <Button asChild variant="outline" size="sm"><Link to="/classes">Classes</Link></Button>
-            <Button asChild variant="outline" size="sm"><Link to="/subjects">Subjects</Link></Button>
-            <Button asChild size="sm"><Link to="/generate">Generate</Link></Button>
-          </div>
-        </Card>
-        <Card className="p-6">
-          <h2 className="font-semibold mb-2">Status</h2>
-          <ul className="text-sm space-y-1.5 text-muted-foreground">
-            <li>✓ {teachers.length} teachers loaded</li>
-            <li>✓ {classes.length} classes configured</li>
-            <li>✓ Smart schedule draft and review workflow</li>
-            <li>✓ Excel export and workload reports</li>
-          </ul>
-        </Card>
-      </div>
-    </div>
-  );
+export const Route=createFileRoute("/")({component:Dashboard});
+function Dashboard(){
+  const {access}=useRouteContext({from:"__root__"});
+  const admin=access?.role==="admin";
+  const {data:teachers}=useSuspenseQuery(teachersQuery),{data:classes}=useSuspenseQuery(classesQuery),{data:subjects}=useSuspenseQuery(subjectsQuery),{data:years}=useSuspenseQuery(academicYearsQuery);
+  const active=years.find(y=>y.is_active),staff=teachers.filter(t=>t.is_active);
+  const published=useQuery(publishedScheduleQuery(active?.id??null));
+  const result=published.data?.result;
+  return <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
+    <header><h1 className="text-3xl font-semibold">Dashboard</h1><p className="text-muted-foreground">JNV Satara · {active?.year_label??"Academic year not configured"}</p></header>
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[["Active teachers",staff.length],["Active classes",classes.length],["Active subjects",subjects.length],["Academic year",active?.year_label??"Not set"]].map(([label,value])=><Card key={label} className="p-5"><div className="text-sm text-muted-foreground">{label}</div><div className="text-2xl font-semibold">{value}</div></Card>)}</div>
+    <Card className="p-5 space-y-3"><h2 className="font-semibold">School directory</h2>
+      <p className="text-sm">{staff.length&&classes.length&&subjects.length?"Current active school records.":"No complete active school directory. Import the reviewed timetable and staff workbooks first."}</p>
+      {admin&&<div className="flex flex-wrap gap-2"><Button asChild><Link to="/import">Import Excel</Link></Button><Button variant="outline" asChild><Link to="/teachers">Teachers</Link></Button><Button variant="outline" asChild><Link to="/classes">Classes</Link></Button><Button variant="outline" asChild><Link to="/subjects">Subjects</Link></Button></div>}
+    </Card>
+    <div className="grid md:grid-cols-2 gap-4"><Card className="p-5 space-y-3"><h2 className="font-semibold">Regular timetable</h2>
+      <p className="text-sm text-muted-foreground">{published.isError?"Schedule unavailable":active&&published.isPending?"Loading…":result?.schedule_kind==="routine"||published.data?.routine?"Published · Monday–Saturday":"No regular timetable published"}</p>
+      <div className="flex flex-wrap gap-2">{admin&&<Button asChild><Link to="/generate">Generate / review draft</Link></Button>}<Button variant="outline" asChild><Link to="/timetable">View timetable</Link></Button></div></Card>
+      <Card className="p-5 space-y-3"><h2 className="font-semibold">Weekly duties & cover</h2><p className="text-sm text-muted-foreground">{result?.schedule_kind==="operations"?published.data!.horizon_start+" – "+published.data!.horizon_end+" · "+result.weekly_off.length+" weekly offs":"No published dated duty week"}</p>{admin&&<Button asChild><Link to="/operations">Manage weekly operations</Link></Button>}<Button variant="outline" asChild><Link to="/workload">Workload & reports</Link></Button></Card></div>
+  </div>;
 }
-
