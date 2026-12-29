@@ -73,7 +73,7 @@ function attachMetadata(plan:Plan,result:SolveResult,master:MasterSnapshot["data
 }
 export const prepareSchedulePlan = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => {
+  .validator((data: unknown) => {
     const d = object(data);
     return { year: uuid(d.year), monday: inputText(d.monday, 10), reusePublished: d.reusePublished === true,
       mode:d.mode==="routine"?"routine":d.mode==="operations"?"operations":"legacy", allowOffSupervision:d.allowOffSupervision===true };
@@ -111,7 +111,7 @@ export const prepareSchedulePlan = createServerFn({ method: "POST" })
 
 export const generateScheduleDraft = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => {
+  .validator((data: unknown) => {
     const d = object(data);
     if (d.reviewed !== true) throw new Error("Review the planning inputs before generating.");
     return { year: uuid(d.year), planText: inputText(d.planText, 1_800_000, "schedule plan"),
@@ -161,7 +161,7 @@ export const generateScheduleDraft = createServerFn({ method: "POST" })
   });
 
 export const generateMonthDraft=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
-  .inputValidator((raw:unknown)=>{
+  .validator((raw:unknown)=>{
     const d=object(raw);if(d.reviewed!==true)throw Error("Review the monthly plan first.");
     const month=inputText(d.month,7,"month");monthWeeks(month);
     return {year:uuid(d.year),month,allowOffSupervision:d.allowOffSupervision===true};
@@ -189,7 +189,7 @@ export const generateMonthDraft=createServerFn({method:"POST"}).middleware([requ
 
 export const publishScheduleDraft = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => ({ id: uuid(object(data).id) }))
+  .validator((data: unknown) => ({ id: uuid(object(data).id) }))
   .handler(async ({ data, context }) => {
     await requireAdmin(context);
     const {data: draft,error: readError}=await context.supabase.from("schedule_versions").select("snapshot,result").eq("id",data.id).single();
@@ -207,7 +207,7 @@ export const publishScheduleDraft = createServerFn({ method: "POST" })
 // Optional technical import: validate before allowing imported data into the editor.
 export const reviewImportedPlan = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => {
+  .validator((data: unknown) => {
     const d = object(data);
     return {year: uuid(d.year), planText: inputText(d.planText, 1_800_000, "schedule plan"),
       revision: inputText(d.revision, 32, "school data revision"), publishedId: d.publishedId === null ? null : uuid(d.publishedId)};
@@ -237,13 +237,13 @@ async function currentOperation(context:AuthContext,year:string,version:string){
   return {master,saved};
 }
 export const suggestSubstitutes=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
-  .inputValidator((raw:unknown)=>{const d=object(raw);return {year:uuid(d.year),version:uuid(d.version),key:selection(object(d.key))};})
+  .validator((raw:unknown)=>{const d=object(raw);return {year:uuid(d.year),version:uuid(d.version),key:selection(object(d.key))};})
   .handler(async({data,context})=>{
     const {saved}=await currentOperation(context,data.year,data.version);
     return replacementCandidates(saved.snapshot,saved.result,data.key);
   });
 export const saveSubstitutionDraft=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
-  .inputValidator((raw:unknown)=>{const d=object(raw);return {year:uuid(d.year),version:uuid(d.version),key:selection(object(d.key)),replacement:uuid(d.replacement)};})
+  .validator((raw:unknown)=>{const d=object(raw);return {year:uuid(d.year),version:uuid(d.version),key:selection(object(d.key)),replacement:uuid(d.replacement)};})
   .handler(async({data,context})=>{
     const {saved,master}=await currentOperation(context,data.year,data.version);
     const result=substitute(saved.snapshot,saved.result,data.key,data.replacement);
