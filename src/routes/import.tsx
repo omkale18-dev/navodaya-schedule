@@ -1,3 +1,4 @@
+import { friendlyError } from "@/lib/friendly-error";
 import { SchoolDataManagement } from "@/components/SchoolDataManagement";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -74,7 +75,7 @@ export function ImportPage() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not read Excel file";
       setParseError(message);
-      toast.error(message);
+      toast.error(friendlyError(message));
     } finally {
       setParsing(false);
     }
@@ -133,7 +134,7 @@ export function ImportPage() {
         </AlertDescription>
       </Alert>
 
-      <Card className="p-5 space-y-3"><h2 className="text-xl font-semibold">Standard school setup</h2><p className="text-sm text-muted-foreground">Download the Excel template and fill in your school details.</p><div className="flex flex-wrap gap-2">{[false,true].map(sample=><Button key={String(sample)} variant="outline" onClick={async()=>{try{const bytes=await standardWorkbook(sample).xlsx.writeBuffer();downloadBlob(new Blob([new Uint8Array(bytes)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),sample?"Campusora-sample.xlsx":"Campusora-blank.xlsx");}catch(e){toast.error(String(e));}}}>{sample?"Sample template":"Blank template"}</Button>)}</div></Card>
+      <Card className="p-5 space-y-3"><h2 className="text-xl font-semibold">Standard school setup</h2><p className="text-sm text-muted-foreground">Download the Excel template and fill in your school details.</p><div className="flex flex-wrap gap-2">{[false,true].map(sample=><Button key={String(sample)} variant="outline" onClick={async()=>{try{const bytes=await standardWorkbook(sample).xlsx.writeBuffer();downloadBlob(new Blob([new Uint8Array(bytes)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),sample?"Campusora-sample.xlsx":"Campusora-blank.xlsx");}catch(e){toast.error(friendlyError(e));}}}>{sample?"Sample template":"Blank template"}</Button>)}</div></Card>
       <Card className="p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1">
