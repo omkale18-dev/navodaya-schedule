@@ -120,6 +120,8 @@ export function makeOperationalWeek(master:Master, routineId:string, routine:Pla
       preferred_teacher:a.teacher};
   });
   p.activities.push(...fresh.activities.filter(a=>!regular(a)));
+  const lastHoliday=previous?.result.assignments.filter(a=>a.kind==="holiday_duty").map(a=>a.date).sort().at(-1);
+  const lastTeam=new Set(previous?.result.assignments.filter(a=>a.kind==="holiday_duty"&&a.date===lastHoliday).map(a=>a.teacher)??[]);
   for(const t of p.teachers){
     t.unavailable_dates=[];
     const prior=previous?.snapshot.teachers.find(x=>x.id===t.id);
@@ -127,6 +129,8 @@ export function makeOperationalWeek(master:Master, routineId:string, routine:Pla
     for(const kind of ["mod","holiday_duty"] as const)
       t.duty_history[kind]=(t.duty_history[kind]??0)+(previous?.result.assignments.filter(a=>a.kind===kind&&a.teacher===t.id).length??0);
   }
+    // Recent duty is a separate flag, not a cumulative count.
+  for(const t of p.teachers)t.duty_history={...t.duty_history,holiday_recent:lastTeam.has(t.id)?1:0};
   return p;
 }
 
