@@ -126,6 +126,7 @@ def build(snapshot):
     weekly_counts = defaultdict(list)
     duty_by_day = defaultdict(list)
     mod_by_day = defaultdict(list)
+    mod_pool = set()
     teacher_duties = defaultdict(list)
     teacher_dates = defaultdict(list)
     supervised_cover = {}
@@ -237,6 +238,8 @@ def build(snapshot):
             if supervision_gender and supervision_gender != t.get("gender"):
                 continue
             eligible.append(tid)
+        if kind == "mod":
+            mod_pool.update(eligible)
         if a.get("preferred_teacher") is not None:
             require(snapshot.get("planning_mode") == "operations" and a["preferred_teacher"] in teachers,
                     f"Invalid routine teacher: {aid}")
@@ -395,10 +398,6 @@ def build(snapshot):
     for week in weeks:
         for tid in active:
             t = teachers[tid]
-            # MOD is a rotating daily duty, not a week-long posting.
-            # Never silently assign the same teacher twice in an operations week.
-            if snapshot.get("planning_mode") == "operations":
-                model.add(weekly_counts[tid, week, "mod"], hi=1, label=f"weekly MOD rotation {tid}/{week}")
             for kind, cap_key in (("class", "max_main_weekly"), ("remedial", "max_remedial_weekly"),
                                   ("evening", "max_evening_weekly")):
                 if cap_key in t:
@@ -414,6 +413,31 @@ def build(snapshot):
             model.count(duty_by_day[d], team_size, team_size, f"holiday team {d}")
         for tid in active:
             model.count(teacher_duties[tid, d], hi=1, label=f"one residential duty {tid}/{d}")
+
+    # MOD rotation is cumulative, not reset each Monday or month.
+    # A selected teacher must have no more prior MOD duties than any member
+    # of the approved active MOD pool. Include absent teachers in that pool:
+    # if their turn cannot be covered later, report infeasibility, not a repeat.
+    if snapshot.get("planning_mode") == "operations" and mod_pool:
+        history = {tid: integer(teachers[tid].get("duty_history", {}).get("mod", 0), "MOD history")
+                   for tid in mod_pool}
+        by_date = defaultdict(list)
+        for c, i in candidates.items():
+            if activities[c.activity]["kind"] == "mod":
+                by_date[c.date].append((c.teacher, i))
+        prior_mod = defaultdict(list)
+        for d in sorted(by_date):
+            for tid, i in by_date[d]:
+                for other in sorted(mod_pool - {tid}):
+                    delta = history[other] - history[tid]
+                    # If selected: own prior count <= other prior count.
+                    # Otherwise the big-M bound makes the row redundant.
+                    m = max(0, len(prior_mod[tid]) - delta)
+                    model.add([(v, 1) for v in prior_mod[tid]] +
+                              [(v, -1) for v in prior_mod[other]] + [(i, m)],
+                              hi=delta + m, label=f"MOD rotation {d}/{tid}/{other}")
+            for tid, i in by_date[d]:
+                prior_mod[tid].append(i)
 
     # Every holiday duty earns one compensatory day in the next Monday–Sunday week.
     off_vars = {}
