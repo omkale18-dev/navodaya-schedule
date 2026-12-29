@@ -1,3 +1,4 @@
+import { friendlyError } from "@/lib/friendly-error";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -63,7 +64,7 @@ function GeneratePage() {
   const edit=(fn:(p:Plan)=>void)=>{
     if(!plan||busy)return;
     try { const copy=structuredClone(plan);fn(copy);refreshSmartRemedial(copy);refreshGradePools(copy);setPlan(copy);setReviewed(false);setApprovePublish(false);setDirty(true);setFailure(""); }
-    catch(e){setFailure(e instanceof Error?e.message:"Unable to update plan.");}
+    catch(e){setFailure(friendlyError(e instanceof Error?e:"Unable to update plan."));}
   };
   const acceptPlan=(p:Plan)=>{setPlan(p);setReviewed(false);setApprovePublish(false);setTechnical("");};
   async function createPlan(mode:"routine"|"operations"="routine") {
@@ -74,7 +75,7 @@ function GeneratePage() {
       const out=await prepare({data:{year:active.id,monday,mode,allowOffSupervision:mode==="operations"&&allowOffSupervision}});
       acceptPlan(out.plan);setRevision(out.revision);setPublishedId(out.publishedId);setWarnings(out.warnings);
       setReview(null);setDirty(true);setStep(mode==="operations"?4:1);
-    } catch(e){setFailure(e instanceof Error?e.message:"Plan preparation failed.");}
+    } catch(e){setFailure(friendlyError(e instanceof Error?e:"Plan preparation failed."));}
     finally{setBusy("");}
   }
   async function runMonth(){
@@ -90,7 +91,7 @@ function GeneratePage() {
       acceptPlan(d.snapshot);setRevision(d.master_revision);setPublishedId(d.base_published_id);
       setReview({id:d.id,status:d.status,result:d.result,start:d.horizon_start,end:d.horizon_end});
       setStep(5);setMonthReviewed(false);toast.success("Monthly draft saved.");
-    }catch(e){setFailure(e instanceof Error?e.message:"Monthly generation failed. Existing schedule unchanged.");}
+    }catch(e){setFailure(friendlyError(e instanceof Error?e:"Monthly generation failed. Existing schedule unchanged."));}
     finally{setBusy("");}
   }
   async function run() {
@@ -98,11 +99,11 @@ function GeneratePage() {
     setBusy(plan.planning_mode==="routine"?"Generating regular timetable. Keep this page open.":"Generating timetable…");setFailure("");setApprovePublish(false);
     try {
       const out=await generate({data:{year:active.id,planText:JSON.stringify(plan),revision,publishedId,reviewed}});
-      if(!out.id){setFailure(out.message);return;}
+      if(!out.id){setFailure(friendlyError(out.message));return;}
       const dates=plan.calendar.map(d=>d.id).sort();
       setReview({id:out.id,status:"draft",result:out.result,start:dates[0],end:dates.at(-1)!});setDirty(false);setStep(5);
       await qc.invalidateQueries({queryKey:["schedule-versions"]});toast.success("Draft saved. Not finalized.");
-    }catch(e){setFailure(e instanceof Error?e.message:"Generation failed; existing timetable unchanged.");}
+    }catch(e){setFailure(friendlyError(e instanceof Error?e:"Generation failed; existing timetable unchanged."));}
     finally{setBusy("");}
   }
   async function openVersion(id:string) {
@@ -114,7 +115,7 @@ function GeneratePage() {
       setMonday(teachingDates(d.snapshot)[0]??nextMonday());
       setReview({id:d.id,status:d.status,result:d.result,start:d.horizon_start,end:d.horizon_end});setDirty(false);setStep(5);
       setWarnings(["Saved plan. If school records or the published schedule have changed, prepare from current records."]);
-    }catch(e){setFailure(e instanceof Error?e.message:"Could not load version.");}
+    }catch(e){setFailure(friendlyError(e instanceof Error?e:"Could not load version."));}
     finally{setBusy("");}
   }
   async function doPublish() {
@@ -124,7 +125,7 @@ function GeneratePage() {
       await publish({data:{id:review.id}});
       setReview({...review,status:"published"});setApprovePublish(false);setPublishedId(review.id);
       await qc.invalidateQueries();toast.success("Timetable finalized. Previous version saved.");
-    }catch(e){setFailure(e instanceof Error?e.message:"Publish failed; existing schedule unchanged.");}
+    }catch(e){setFailure(friendlyError(e instanceof Error?e:"Publish failed; existing schedule unchanged."));}
     finally{setBusy("");}
   }
   function lock(a:Assignment) {
@@ -142,13 +143,13 @@ function GeneratePage() {
     try{
       const result=await importPlan({data:{year:active.id,planText:technical,revision,publishedId}});
       acceptPlan(result);setDirty(true);toast.success("Plan imported. Review the forms before generating.");
-    }catch(e){setFailure(e instanceof Error?e.message:"Invalid plan.");}
+    }catch(e){setFailure(friendlyError(e instanceof Error?e:"Invalid plan."));}
     finally{setBusy("");}
   }
   const dates=plan?teachingDates(plan):[];
   return <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-5">
     <header><h1 className="text-3xl font-semibold tracking-tight">Generate timetable</h1><p className="text-muted-foreground mt-1">Create timetables and plan duties.</p></header>
-    {!active&&<Card className="p-4 space-y-2"><h2 className="font-semibold">Set academic year</h2><p className="text-sm text-muted-foreground">Choose the academic year for the imported school records.</p><input className={field} value={yearLabel} placeholder="YYYY-YY" onChange={e=>setYearLabel(e.target.value)}/><Button disabled={!/^\d{4}-\d{2}$/.test(yearLabel)||!!busy} onClick={async()=>{setBusy("Setting academic year…");try{const {supabase}=await import("@/integrations/supabase/client");const {error}=await supabase.from("academic_years").insert({year_label:yearLabel,is_active:true});if(error)throw error;await qc.invalidateQueries({queryKey:["academic_years"]});}catch(e){setFailure(e instanceof Error?e.message:"Could not set academic year.");}finally{setBusy("");}}}>Set academic year</Button></Card>}
+    {!active&&<Card className="p-4 space-y-2"><h2 className="font-semibold">Set academic year</h2><p className="text-sm text-muted-foreground">Choose the academic year for the imported school records.</p><input className={field} value={yearLabel} placeholder="YYYY-YY" onChange={e=>setYearLabel(e.target.value)}/><Button disabled={!/^\d{4}-\d{2}$/.test(yearLabel)||!!busy} onClick={async()=>{setBusy("Setting academic year…");try{const {supabase}=await import("@/integrations/supabase/client");const {error}=await supabase.from("academic_years").insert({year_label:yearLabel,is_active:true});if(error)throw error;await qc.invalidateQueries({queryKey:["academic_years"]});}catch(e){setFailure(friendlyError(e instanceof Error?e:"Could not set academic year."));}finally{setBusy("");}}}>Set academic year</Button></Card>}
     <nav aria-label="Scheduling steps" className="flex flex-wrap gap-2">{steps.map((s,i)=><Button key={s} size="sm" variant={step===i?"default":"outline"} aria-current={step===i?"step":undefined} disabled={!!busy||(i>0&&!plan)||(i===5&&!review)||(plan?.planning_mode==="operations"&&i>=1&&(i<=3||!!plan.operations_month&&i===4))} onClick={()=>{setStep(i);setFailure("");}}>{i+1}. {s}</Button>)}</nav>
     {failure&&<Card role="alert" className="p-4 border-destructive text-sm flex gap-2"><AlertTriangle className="h-5 w-5 shrink-0"/>{failure}</Card>}
     {busy&&<Card className="p-4 text-sm" role="status">{busy}</Card>}
