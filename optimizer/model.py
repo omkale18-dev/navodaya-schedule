@@ -5,6 +5,7 @@ required; the caller supplies an approved snapshot.
 """
 from collections import defaultdict
 from dataclasses import dataclass, field
+from threading import Timer
 
 
 @dataclass
@@ -62,7 +63,7 @@ class Model:
                 errors.append(label)
         return errors
 
-    def solve(self, seconds=30, *, feasibility_only=False, hints=None, fixed=None):
+    def solve(self, seconds=30, *, feasibility_only=False, hints=None, fixed=None, improvement_seconds=None):
         """Solve the same integer model with optional search hints/fixed pilot choices.
 
         Fixed choices are used only during a provisional phase. The caller must
@@ -112,14 +113,24 @@ class Model:
                 super().__init__()
                 self.first_seconds = None
                 self.first_objective = None
+                self.timer = None
 
             def on_solution_callback(self):
                 if self.first_seconds is None:
                     self.first_seconds = self.wall_time
                     self.first_objective = sum(self.value(v)*c for v,c in priced) if feasibility_only else self.objective_value
+                    if improvement_seconds is not None:
+                        self.timer = Timer(improvement_seconds, solver.stop_search)
+                        self.timer.daemon = True
+                        self.timer.start()
 
         observer = FirstSolution()
-        status = solver.solve(model, observer)
+        try:
+            status = solver.solve(model, observer)
+        finally:
+            if observer.timer is not None:
+                observer.timer.cancel()
+                observer.timer.join()
         name = solver.status_name(status)
         feasible=status in (cp_model.OPTIMAL,cp_model.FEASIBLE)
         if feasible and (feasibility_only or fixed):
