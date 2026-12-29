@@ -49,7 +49,9 @@ export async function buildOperationsMonth(master:Master,routineId:string,routin
     if(allowOffSupervision)plan.policy={...plan.policy,allow_off_supervision:true};
     // Prefix IDs before the solve so every activity and cover is unique across weeks.
     for(const a of plan.activities)a.id=monday+":"+a.id;
-    const result=await solve(plan);
+    let result:SolveResult;
+    try {result=await solve(plan);}
+    catch(error){throw Error("Week of "+monday+" ("+(parts.length+1)+"/"+range.mondays.length+"): "+(error instanceof Error?error.message:"Optimizer request failed")+" No monthly draft was saved; published timetable unchanged.");}
     if(!["OPTIMAL","FEASIBLE"].includes(result.status))throw Error("Week of "+monday+": "+(result.message??"No verified schedule found")+". No monthly draft was saved.");
     const byActivity=new Map<string,SolveResult["assignments"]>();
     for(const a of result.assignments){const rows=byActivity.get(a.activity)??[];rows.push(a);byActivity.set(a.activity,rows);}
