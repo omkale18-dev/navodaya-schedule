@@ -105,13 +105,15 @@ function gridSheet(wb:ExcelJS.Workbook,name:string,title:string,ctx:ExportContex
   finish(ws,widths.length);return ws;
 }
 export function buildScheduleWorkbook(r:SolveResult,ctx:ExportContext) {
-  ctx={...ctx,planningMonth:r.operations_month};
+  ctx={...ctx,recurring:r.schedule_kind==="routine"||(r.schedule_kind!=="operations"&&ctx.recurring),planningMonth:r.operations_month};
+  const dated=r.schedule_kind==="operations";
   const wb=new ExcelJS.Workbook();
   wb.creator="JNV Satara Schedule Management";
   const dates=reportDates(r), teachers=teacherIds(r), classes=reportClasses(r);
   const reportDate=(d:string)=>ctx.recurring?dayName(d):date(d);
   const weeks=reportingWeeks(r);
   const weekGrids=(grids:ReportGrid[])=>grids.flatMap(g=>weeks.map(w=>({...g,title:g.title+(weeks.length>1?" · "+w.label:""),rows:g.rows.filter(row=>w.dates.includes(row.key))})));
+  if(!dated){
   gridSheet(wb,"Class TT","CLASS-WISE TIME TABLE",ctx,weekGrids(classes.map(c=>buildGrid(r,"class",c.id,true))),false);
   gridSheet(wb,"Teacher TT","TEACHER-WISE TIME TABLE",ctx,weekGrids(teachers.map(t=>buildGrid(r,"teacher",t,true))),true);
   gridSheet(wb,"Day-wise TT","DAY-WISE STAFF TIME TABLE",ctx,dates.map(d=>buildGrid(r,"day",d,true)),true);
@@ -122,7 +124,9 @@ export function buildScheduleWorkbook(r:SolveResult,ctx:ExportContext) {
     });
     gridSheet(wb,name,title,ctx,grids,false);
   }
+  }
   const daily=combinedDuties(r);
+  if(!ctx.recurring){
   const dutyMessage=ctx.recurring?"Regular timetable only. Generate a dated duty plan for MOD, holiday duties, weekly offs and cover.":"No assignments in this planning horizon.";
   const modRows:Value[][]=[];
   for(const d of daily){
@@ -139,13 +143,14 @@ export function buildScheduleWorkbook(r:SolveResult,ctx:ExportContext) {
   tableSheet(wb,"Weekly Off","COMPENSATORY WEEKLY OFF REGISTER",ctx,["Sr. no.","Off date","Day","Teacher","Designation","Holiday duty date","House / role","Sign"],
     offs.map((o,i)=>[i+1,reportDate(o.date),dayName(o.date),teacherName(r,o.teacher),designation(r,o.teacher),reportDate(o.duty_date),holiday.filter(a=>a.teacher===o.teacher&&a.date===o.duty_date).map(a=>assignmentLabel(r,a)).join(", "),""]),
     [9,17,11,34,23,19,22,14],{signature:true,emptyMessage:dutyMessage});
-  tableSheet(wb,"Combined Duty","ALL SCHEDULED DUTIES",ctx,["Sr. no.","Date","Day","MOD","Holiday group duty","Evening supervisors (see Evening Study)","Weekly off"],
+  tableSheet(wb,"Combined Duty","ALL SCHEDULED DUTIES",ctx,["Sr. no.","Date","Day","MOD","Holiday group duty","Weekly off"],
     daily.map((d,i)=>[i+1,reportDate(d.date),dayName(d.date),d.mod.map(a=>teacherCode(r,a.teacher)).join(", ")|| (d.holiday.length?"Group MOD":""),d.holiday.map(a=>assignmentLabel(r,a)+": "+teacherCode(r,a.teacher)).join("\n"),
-      [...new Set(d.evening.map(a=>teacherCode(r,a.teacher)))].join(", "),d.off.map(o=>teacherCode(r,o.teacher)).join(", ")]),
-    [9,16,11,20,33,34,25],{signature:true});
+      d.off.map(o=>teacherCode(r,o.teacher)).join(", ")]),
+    [9,16,11,20,33,25],{signature:true});
   tableSheet(wb,"Substitutions","DATED TEACHER COVER REGISTER",ctx,["Date","Time","Class / group","Activity","Subject / mode","Original teacher","Replacement teacher","Reason","Duty date"],
     coverRows(r).map(({assignment:a,original,replacement,reason,dutyDate})=>[reportDate(a.date),timeLabel(a),groupDescription(r,a.groups),assignmentLabel(r,a),subjectName(r,a),teacherName(r,original),teacherName(r,replacement),reason,dutyDate?date(dutyDate):null]),
     [16,17,30,20,20,30,30,26,16],{emptyMessage:ctx.recurring?dutyMessage:"No changed sessions recorded."});
+  }
   const workload:Value[][]=[];
   for(const scope of (ctx.recurring?["horizon"]:["horizon","week","month"]) as WorkloadScope[])for(const bucket of workloadBuckets(r,scope))for(const row of workloadRows(r,scope,bucket.id)){
     workload.push([scope==="horizon"?"Horizon total":scope==="week"?"Weekly":"Monthly",bucket.label,teacherName(r,row.id),designation(r,row.id),...workloadKinds.map(k=>row.counts[k]),row.assignedMinutes,row.peakDailyMinutes]);
@@ -153,8 +158,8 @@ export function buildScheduleWorkbook(r:SolveResult,ctx:ExportContext) {
   tableSheet(wb,"Workload",ctx.recurring?"REGULAR WEEKLY WORKLOAD":"WORKLOAD (ONLY DATES IN THIS VERSION)",ctx,["Scope","Period","Teacher","Designation","Class periods","Remedial sessions","Evening sessions","MOD duties","Holiday duties","Weekly offs","Assigned minutes","Peak daily minutes"],workload,[17,23,33,22,16,16,16,14,14,14,18,18]);
   // Exact audit rows remain available even when a block appears in multiple
   // visual period cells. This is the source for checking assignment counts.
-  tableSheet(wb,"Assignments","ASSIGNMENT DETAILS",ctx,["Date","Start","End","Activity","Student groups","Subject / mode","Teacher","Academic periods","Cover for"],
-    orderedAssignments(r).map(a=>[reportDate(a.date),a.kind==="mod"?null:a.start/1440,a.kind==="mod"?null:a.end/1440,assignmentLabel(r,a),groupDescription(r,a.groups),subjectName(r,a),teacherName(r,a.teacher),a.period_count,a.replaced_teacher?teacherName(r,a.replaced_teacher):""]),
+  tableSheet(wb,"Assignments",dated?"DATED DUTIES AND CHANGED ASSIGNMENTS":"ASSIGNMENT DETAILS",ctx,["Date","Start","End","Activity","Student groups","Subject / mode","Teacher","Academic periods","Cover for"],
+    orderedAssignments(r,dated?r.assignments.filter(a=>a.kind==="mod"||a.kind==="holiday_duty"||!!a.replaced_teacher):r.assignments).map(a=>[reportDate(a.date),a.kind==="mod"?null:a.start/1440,a.kind==="mod"?null:a.end/1440,assignmentLabel(r,a),groupDescription(r,a.groups),subjectName(r,a),teacherName(r,a.teacher),a.period_count,a.replaced_teacher?teacherName(r,a.replaced_teacher):""]),
     [16,10,10,22,49,26,33,15,33],{timeColumns:[2,3]});
   return wb;
 }
