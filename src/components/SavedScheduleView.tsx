@@ -19,7 +19,7 @@ export function SavedScheduleView({ mode, initialVersion }: { mode:"timetable"|"
   const options=[
     ...(v?.routine?[{id:v.routine.id,label:"Published regular timetable"}]:[]),
     ...(v&&(mode==="workload"||v.result.schedule_kind!=="operations")?[{id:v.id,label:v.result.schedule_kind==="operations"?"Published dated plan · "+v.horizon_start+" – "+v.horizon_end:"Published regular timetable"}]:[]),
-    ...drafts.map(d=>({id:d.id,label:d.status+" · "+d.horizon_start+" – "+d.horizon_end+" · "+new Date(d.created_at).toLocaleString()})),
+    ...drafts.map(d=>({id:d.id,label:d.status+" · "+new Date(d.created_at).toLocaleString()})),
   ];
   const id=options.some(x=>x.id===selected)?selected:options[0]?.id??"";
   const draft=useQuery({queryKey:["schedule-version",id],queryFn:()=>readScheduleVersion(id),enabled:admin&&drafts.some(d=>d.id===id)});
