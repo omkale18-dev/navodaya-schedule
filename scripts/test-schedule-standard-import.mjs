@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+import {standardWorkbook,readStandardImport} from "../src/lib/standard-import.ts";
+const file=async wb=>({arrayBuffer:async()=>wb.xlsx.writeBuffer()});
+const sample=await readStandardImport([await file(standardWorkbook(true))]);
+assert.equal(sample.teachers.length,2);
+assert.equal(sample.classes.length,1);
+assert.equal(sample.mappings.length,2);
+assert.equal(sample.replace_curriculum,true);
+assert.deepEqual(sample.mappings[0].daily_pattern,{days:6,reference_period:1});
+await assert.rejects(async()=>readStandardImport([await file(standardWorkbook())]),/No school data rows/);
+const invalid=standardWorkbook(true);invalid.getWorksheet("Curriculum").getCell("D2").value="UNKNOWN";
+await assert.rejects(async()=>readStandardImport([await file(invalid)]),/missing class, subject or teacher/);
+const headers=standardWorkbook(true);headers.getWorksheet("Curriculum").getCell("A1").value="Wrong";
+await assert.rejects(async()=>readStandardImport([await file(headers)]),/Invalid standard sheet headers/);
+const partial=standardWorkbook(true);partial.removeWorksheet(partial.getWorksheet("Curriculum").id);
+const directory=await readStandardImport([await file(partial)]);assert.equal(directory.replace_curriculum,false);
+console.log("PASS: standard workbook round trip, daily patterns, invalid references, malformed headers and directory mode");
