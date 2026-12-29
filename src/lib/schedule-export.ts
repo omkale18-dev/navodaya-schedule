@@ -158,7 +158,7 @@ export function buildScheduleWorkbook(r:SolveResult,ctx:ExportContext) {
   tableSheet(wb,"Workload",ctx.recurring?"REGULAR WEEKLY WORKLOAD":"WORKLOAD (ONLY DATES IN THIS VERSION)",ctx,["Scope","Period","Teacher","Designation","Class periods","Remedial sessions","Evening sessions","MOD duties","Holiday duties","Weekly offs","Assigned minutes","Peak daily minutes"],workload,[17,23,33,22,16,16,16,14,14,14,18,18]);
   // Exact audit rows remain available even when a block appears in multiple
   // visual period cells. This is the source for checking assignment counts.
-  tableSheet(wb,"Assignments",dated?"DATED DUTIES AND CHANGED ASSIGNMENTS":"ASSIGNMENT DETAILS",ctx,["Date","Start","End","Activity","Student groups","Subject / mode","Teacher","Academic periods","Cover for"],
+  tableSheet(wb,"Assignments",dated?"DATED DUTIES AND CHANGED ASSIGNMENTS":"ASSIGNMENT DETAILS",ctx,[ctx.recurring?"Day":"Date","Start","End","Activity","Student groups","Subject / mode","Teacher","Academic periods","Cover for"],
     orderedAssignments(r,dated?r.assignments.filter(a=>a.kind==="mod"||a.kind==="holiday_duty"||!!a.replaced_teacher):r.assignments).map(a=>[reportDate(a.date),a.kind==="mod"?null:a.start/1440,a.kind==="mod"?null:a.end/1440,assignmentLabel(r,a),groupDescription(r,a.groups),subjectName(r,a),teacherName(r,a.teacher),a.period_count,a.replaced_teacher?teacherName(r,a.replaced_teacher):""]),
     [16,10,10,22,49,26,33,15,33],{timeColumns:[2,3]});
   return wb;
