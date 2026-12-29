@@ -16,11 +16,11 @@ function Operations(){
   const current=published.data,week=current?.result.schedule_kind==="operations"?current:null;
   const routine=!!(current?.routine||current?.result.schedule_kind==="routine");
   return <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-4">
-    <header><h1 className="text-3xl font-semibold">Monthly & weekly operations</h1><p className="text-muted-foreground">MOD, holiday duty, earned weekly off and dated teacher substitutions.</p></header>
+    <header><h1 className="text-3xl font-semibold">Monthly duties</h1><p className="text-muted-foreground">View duties, weekly offs and substitutes.</p></header>
     {published.isError?<Card className="p-4 text-destructive">Could not load the published schedule.</Card>:year&&published.isPending?<p>Loading…</p>:
-    <Card className="p-5 space-y-3"><h2 className="font-semibold">{week?"Published duty plan: "+week.horizon_start+" – "+week.horizon_end:"No dated duty plan published"}</h2>
-      <p className="text-sm text-muted-foreground">{routine?"Select the month or teaching week, generate and publish the duty plan. The regular timetable stays fixed.":"First publish a verified regular timetable. This establishes the lessons that must be covered during weekly offs."}</p>
-      <Button asChild><Link to="/generate" hash={routine?"weekly-duties":undefined}>{routine?"Plan / review duties":"Generate / publish regular timetable"}</Link></Button>
+    <Card className="p-5 space-y-3"><h2 className="font-semibold">{week?"Published duty plan: "+week.horizon_start+" – "+week.horizon_end:"No finalized duty plan"}</h2>
+      <p className="text-sm text-muted-foreground">{routine?"Choose a month or week to plan duties. The regular timetable stays the same.":"Finalize the regular timetable first."}</p>
+      <Button asChild><Link to="/generate" hash={routine?"weekly-duties":undefined}>{routine?"Plan duties":"Create regular timetable"}</Link></Button>
       {week&&<ScheduleDownload result={week.result} start={week.horizon_start} end={week.horizon_end} status="published" yearLabel={year?.year_label}/>}
       {week&&<Button asChild variant="outline"><Link to="/workload" search={{version:week.id}}>Workload & reports</Link></Button>}
     </Card>}
