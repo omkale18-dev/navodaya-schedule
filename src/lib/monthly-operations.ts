@@ -82,7 +82,7 @@ export async function buildOperationsMonth(master:Master,routineId:string,routin
     t.duty_history[kind]=old+past;
   }
   const result:SolveResult={status:"FEASIBLE", schedule_kind:"operations",operations_month:month,
-    diagnostics:["All complete duty weeks independently verified; monthly rotation is not a jointly optimized solution."],
+    diagnostics:["All complete duty weeks independently verified; monthly rotation is not a jointly optimized solution.",...parts.flatMap(p=>(p.result.diagnostics??[]).map(d=>"Week "+p.snapshot.calendar[0].id+": "+d))],
     assignments:parts.flatMap(p=>p.result.assignments),weekly_off:parts.flatMap(p=>p.result.weekly_off)};
   result.workload=recount(result);
   return {snapshot,result};
