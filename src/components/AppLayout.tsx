@@ -18,7 +18,6 @@ import {
   LogOut,
   Menu,
   X,
-  CalendarDays,
   ChevronDown,
   CircleUserRound,
 } from "lucide-react";
@@ -67,7 +66,7 @@ export function AppLayout() {
       <a href="#school-content" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-card focus:p-3">Skip to content</a>
       <header className="school-topbar mx-auto mb-4 flex max-w-[112rem] items-center justify-between gap-3 px-1 py-1">
         <Link to="/" className="flex items-center gap-3 min-w-0">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground"><CalendarDays className="size-6" aria-hidden="true"/></span>
+          <img src="/jnv-logo.webp" alt="Navodaya Vidyalaya Samiti" width={44} height={56} className="h-14 w-11 shrink-0 object-contain"/>
           <span className="min-w-0"><span className="block text-[1.17rem] font-semibold leading-tight">PM SHRI SCHOOL JNV SATARA</span><span className="block text-xs text-muted-foreground">Timetable management</span></span>
         </Link>
         <div className="flex items-center gap-2">
