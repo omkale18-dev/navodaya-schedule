@@ -67,13 +67,13 @@ function AssignmentDetails({ result, onLock, onLockOff }: ReportProps) {
             <td className="p-3">{labels[a.teacher] ?? a.teacher}{a.replaced_teacher&&<div className="text-xs text-muted-foreground">Cover for {labels[a.replaced_teacher]??a.replaced_teacher}</div>}</td>
             {onLock && <td className="p-3"><Button size="sm" variant="outline" onClick={() => onLock(a)}>Lock</Button></td>}
           </tr>)}
-          {!filtered.length && <tr><td className="p-6 text-muted-foreground text-center" colSpan={onLock ? 7 : 6}>No matching assignments</td></tr>}
+          {!filtered.length && <tr><td className="p-6 text-muted-foreground text-center" colSpan={onLock ? 7 : 6}>No records found</td></tr>}
         </tbody>
       </table>
       {filtered.length > limit && <div className="p-3"><Button variant="outline" onClick={() => setLimit(n => n+100)}>Show more ({filtered.length-limit})</Button></div>}
     </Card>}
     {result.schedule_kind!=="routine"&&(kind === "weekly_off" || kind === "all") && <Card className="overflow-x-auto p-4">
-      <h3 className="font-semibold mb-2">Compensatory weekly off</h3>
+      <h3 className="font-semibold mb-2">Weekly off</h3>
       <table className="w-full text-sm text-left"><thead><tr>{["Teacher","Holiday duty date","Weekly off",...(onLockOff?["Edit"]:[])].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
         <tbody>{off.map((a,i) => <tr key={i} className="border-t"><td className="p-2">{labels[a.teacher] ?? a.teacher}</td><td className="p-2">{a.duty_date}</td><td className="p-2">{a.date}</td>{onLockOff&&<td className="p-2"><Button size="sm" variant="outline" onClick={()=>onLockOff(a)}>Lock off</Button></td>}</tr>)}
           {!off.length && <tr><td colSpan={onLockOff?4:3} className="p-3 text-muted-foreground">No matching weekly offs</td></tr>}</tbody>
