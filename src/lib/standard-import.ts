@@ -45,15 +45,16 @@ export function standardWorkbook(sample=false){
  return wb;
 }
 export async function readStandardImport(files:File[]):Promise<StandardDraft|null>{
- const tables=new Map<Section,string[][]>();let standard=false,legacy=false;
+ const tables=new Map<Section,string[][]>();let standard=false,legacy=false,marked=false;const invalid:string[]=[];
  for(const file of files){
   const wb=new ExcelJS.Workbook();await wb.xlsx.load(await file.arrayBuffer());
+  if(wb.getWorksheet("Instructions")?.getCell("A1").text.includes("CAMPUSORA SCHOOL SETUP"))marked=true;
   for(const ws of wb.worksheets){
    const name=names.find(n=>n.toLowerCase()===ws.name.trim().toLowerCase());
    if(/^(CLASS TT|SH[O]RT CUT NAMES OF STAFF|SHOT CUT NAMES OF STAFF)$/i.test(ws.name.trim()))legacy=true;
    if(!name)continue;
    const expected=headers[name];
-   if(!expected.every((h,i)=>ws.getCell(1,i+1).text.trim().toLowerCase()===h.toLowerCase()))continue;
+   if(!expected.every((h,i)=>ws.getCell(1,i+1).text.trim().toLowerCase()===h.toLowerCase())){invalid.push(name);continue;}
    standard=true;if(tables.has(name))throw Error("Duplicate standard sheet: "+name);
    const rows:string[][]=[];
    ws.eachRow((row,i)=>{
@@ -64,6 +65,8 @@ export async function readStandardImport(files:File[]):Promise<StandardDraft|nul
    });tables.set(name,rows);
   }
  }
+ if((standard||marked)&&invalid.length)throw Error("Invalid standard sheet headers: "+invalid.join(", "));
+ if(marked&&!standard)throw Error("No valid standard data sheets.");
  if(!standard)return null;
  if(legacy)throw Error("Import standard and historical workbooks separately.");
  const required=(v:string,label:string)=>{if(!v)throw Error(label+" is required.");return v;};
@@ -105,7 +108,7 @@ export function standardErrors(d:StandardDraft){
   if(keys.has(k))errors.push("Duplicate class/subject/parallel allocation: "+m.class_name+" "+m.subject_name);keys.add(k);
   if(!classes.has(m.class_name)||!subjects.has(m.subject_name)||!codes.has(m.teacher_code!))errors.push("Curriculum references missing class, subject or teacher: "+m.class_name+" "+m.subject_name);
   const teacher=codes.get(m.teacher_code!);
-  if(teacher&&!teacher.subject.split(";").some(s=>s.trim().toLowerCase()===m.subject_name.toLowerCase()))errors.push("Teacher "+teacher.code+" has no listed qualification for "+m.subject_name);
+  if(teacher&&!(teacher.subject??"").split(";").some(s=>s.trim().toLowerCase()===m.subject_name.toLowerCase()))errors.push("Teacher "+teacher.code+" has no listed qualification for "+m.subject_name);
   if(m.parallel_group){const pk=m.class_name+"|"+m.parallel_group;const p=pairs.get(pk)??new Map();p.set(m.subject_name,m.periods_per_week);pairs.set(pk,p);}
  }
  for(const [k,p] of pairs)if(p.size<2||new Set(p.values()).size!==1)errors.push("Incomplete/unequal parallel group: "+k);
