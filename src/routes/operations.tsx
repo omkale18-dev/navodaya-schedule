@@ -15,7 +15,7 @@ function Operations(){
   const nav=useNavigate();
   const current=published.data,week=current?.result.schedule_kind==="operations"?current:null;
   const routine=!!(current?.routine||current?.result.schedule_kind==="routine");
-  return <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-4">
+  return <div className="p-2 sm:p-4 lg:p-6 max-w-7xl mx-auto space-y-4">
     <header><h1 className="text-3xl font-semibold">Monthly duties</h1><p className="text-muted-foreground">View duties, weekly offs and substitutes.</p></header>
     {published.isError?<Card className="p-4 text-destructive">Could not load the published schedule.</Card>:year&&published.isPending?<p>Loading…</p>:
     <Card className="p-5 space-y-3"><h2 className="font-semibold">{week?"Published duty plan: "+week.horizon_start+" – "+week.horizon_end:"No finalized duty plan"}</h2>
