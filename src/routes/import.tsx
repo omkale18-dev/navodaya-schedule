@@ -7,6 +7,9 @@ import {
   type DirectoryDraft,
   readHistoricalImport, saveHistoricalImport,
 } from "@/lib/excel-import";
+import { readStandardImport, standardWorkbook, type StandardDraft } from "@/lib/standard-import";
+import { saveStandardImport } from "@/lib/excel-import";
+import { downloadBlob } from "@/lib/exporter";
 import { historicalErrors, type HistoricalDraft } from "@/lib/historical-import";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -33,6 +36,7 @@ export const Route = createFileRoute("/import")({
 
 export function ImportPage() {
   const queryClient = useQueryClient();
+  const [standard,setStandard]=useState<StandardDraft|null>(null);
   const [draft, setDraft] = useState<DirectoryDraft | null>(null);
   const [historical, setHistorical] = useState<HistoricalDraft | null>(null);
   const [useRoster,setUseRoster] = useState(true);
@@ -54,14 +58,17 @@ export function ImportPage() {
     setResult(null);
     setDraft(null);
     setHistorical(null);
+    setStandard(null);
     setUseRoster(true);
     setParseError(null);
     if (nextFiles.length === 0) return;
     setParsing(true);
     try {
-      const curriculum = await readHistoricalImport(nextFiles);
+      const canonical=await readStandardImport(nextFiles);
+      if(canonical){setStandard(canonical);setUseRoster(false);}
+      else {const curriculum = await readHistoricalImport(nextFiles);
       if (curriculum) setHistorical(curriculum);
-      else setDraft(await readDirectory(nextFiles));
+      else setDraft(await readDirectory(nextFiles));}
       toast.success("Excel preview ready");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not read Excel file";
@@ -73,15 +80,16 @@ export function ImportPage() {
   }
 
   async function runImport() {
-    if ((!draft && !historical) || !reviewed || importing || errors.length) return;
+    if ((!draft && !historical && !standard) || !reviewed || importing || errors.length) return;
     setConfirmOpen(false);
     setImporting(true);
     setResult(null);
     try {
-      const imported = historical ? await saveHistoricalImport(historical,useRoster) : await saveDirectory(draft!);
+      const imported = standard ? await saveStandardImport(standard,useRoster) : historical ? await saveHistoricalImport(historical,useRoster) : await saveDirectory(draft!);
       setResult(imported);
       setDraft(null);
       setHistorical(null);
+      setStandard(null);
       setReviewed(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["teachers"] }),
@@ -107,7 +115,7 @@ export function ImportPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Excel Import</h1>
           <p className="mt-1 text-muted-foreground">
-            Upload your staff list and class timetable to prepare the scheduling engine.
+            Set up school data from a standard workbook or import an existing historical timetable.
           </p>
         </div>
         <Badge variant="secondary" className="w-fit">
@@ -124,12 +132,13 @@ export function ImportPage() {
         </AlertDescription>
       </Alert>
 
+      <Card className="p-5 space-y-3"><h2 className="text-xl font-semibold">Standard school setup</h2><p className="text-sm text-muted-foreground">No previous timetable required. Fill Teachers, Classes, Subjects and Curriculum. Download the blank workbook or inspect illustrative sample rows.</p><div className="flex flex-wrap gap-2">{[false,true].map(sample=><Button key={String(sample)} variant="outline" onClick={async()=>{try{const bytes=await standardWorkbook(sample).xlsx.writeBuffer();downloadBlob(new Blob([new Uint8Array(bytes)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),sample?"Campusora-sample.xlsx":"Campusora-blank.xlsx");}catch(e){toast.error(String(e));}}}>{sample?"Download sample template":"Download blank template"}</Button>)}</div></Card>
       <Card className="p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1">
             <h2 className="text-xl font-semibold">Upload Excel files</h2>
             <p className="text-sm text-muted-foreground">
-              For full timetable import, select the CLASS TT and staff short-code workbooks together. A staff list alone updates the directory.
+              Upload a standard workbook (or its separate sheets). For historical import select CLASS TT and the staff short-code workbook together.
             </p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -143,7 +152,7 @@ export function ImportPage() {
             />
             <Button
               onClick={() => setConfirmOpen(true)}
-              disabled={(!draft && !historical) || parsing || importing || errors.length > 0 || !reviewed}
+              disabled={(!draft && !historical && !standard) || parsing || importing || errors.length > 0 || !reviewed}
             >
               {importing ? (
                 "Importing..."
@@ -172,6 +181,7 @@ export function ImportPage() {
         </Alert>
       )}
 
+      {standard&&<Card className="p-5 space-y-4"><h2 className="font-semibold">Review standard school data</h2>{(["teachers","classes","subjects","mappings"] as const).map(section=><details key={section} open={section==="mappings"}><summary className="cursor-pointer font-medium">{section==="mappings"?"Curriculum":section} ({standard[section].length})</summary><div className="overflow-auto max-h-80"><table className="text-sm w-full text-left"><thead><tr>{Object.keys(standard[section][0]??{}).map(k=><th key={k} className="p-2">{k}</th>)}</tr></thead><tbody>{standard[section].map((row,i)=><tr key={i} className="border-t">{Object.keys(standard[section][0]??{}).map(k=><td key={k} className="p-2">{typeof (row as Record<string,unknown>)[k]==="object"?JSON.stringify((row as Record<string,unknown>)[k]):String((row as Record<string,unknown>)[k]??"")}</td>)}</tr>)}</tbody></table></div></details>)}<p className="text-sm text-muted-foreground">{standard.warnings.join(" ")}</p>{standard.replace_curriculum&&<label className="flex gap-2 text-sm"><input type="checkbox" checked={useRoster} onChange={e=>{setUseRoster(e.target.checked);setReviewed(false);}}/>Deactivate records outside this complete school workbook.</label>}<label className="flex gap-2 text-sm"><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>I reviewed the records and understand that matching records are updated and listed class curriculum is replaced when supplied.</label></Card>}
       {draft && (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-2">
@@ -330,7 +340,7 @@ export function ImportPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Save these records to the school database?</AlertDialogTitle>
             <AlertDialogDescription>
-              {historical ? `Import ${historical.teachers.length} teachers, ${historical.classes.length} classes and ${historical.subjects.length} subjects? This replaces curriculum for the uploaded classes and resets uploaded staff planning limits to the reviewed proposals. ${useRoster?"Other teachers, classes and subjects become inactive. ":""}Saved schedules remain unchanged.` :
+              {standard ? `Save ${standard.teachers.length} teachers, ${standard.classes.length} classes, ${standard.subjects.length} subjects and ${standard.mappings.length} curriculum rows? ${standard.replace_curriculum?"All curriculum for the listed classes will be replaced. ":""}${useRoster&&standard.replace_curriculum?"Other records become inactive. ":""}Saved schedules remain unchanged.` : historical ? `Import ${historical.teachers.length} teachers, ${historical.classes.length} classes and ${historical.subjects.length} subjects? This replaces curriculum for the uploaded classes and resets uploaded staff planning limits to the reviewed proposals. ${useRoster?"Other teachers, classes and subjects become inactive. ":""}Saved schedules remain unchanged.` :
                 `Import ${draft?.teachers.length} teachers and ${draft?.classes.length} classes? Matching short forms update teacher names. Existing classes are kept.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
