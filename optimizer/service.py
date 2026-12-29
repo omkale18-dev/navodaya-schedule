@@ -15,6 +15,7 @@ MAX_REQUEST_BYTES = 2_000_000
 MAX_CONCURRENT = 1
 MAX_SOLVE_SECONDS = 45
 MAX_ROUTINE_SOLVE_SECONDS = 180
+MAX_OPERATIONS_SOLVE_SECONDS = 120
 
 
 def handler_for(secret):
@@ -67,7 +68,7 @@ def handler_for(secret):
                 if not isinstance(payload, dict) or not isinstance(payload.get("snapshot"), dict):
                     raise ValueError("Invalid scheduling snapshot")
                 snapshot = payload["snapshot"]
-                max_seconds = MAX_ROUTINE_SOLVE_SECONDS if snapshot.get("planning_mode") == "routine" else MAX_SOLVE_SECONDS
+                max_seconds = MAX_ROUTINE_SOLVE_SECONDS if snapshot.get("planning_mode") == "routine" else MAX_OPERATIONS_SOLVE_SECONDS if snapshot.get("planning_mode") == "operations" else MAX_SOLVE_SECONDS
                 seconds = payload.get("seconds", 30)
                 if type(seconds) is not int or not 1 <= seconds <= max_seconds:
                     raise ValueError("Invalid solve time")
@@ -84,7 +85,11 @@ def handler_for(secret):
                 # Release the solver slot before the client can receive a
                 # completed response and submit its next request.
                 capacity.release()
-            self.send_json(status, output)
+            try:
+                self.send_json(status, output)
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                # The caller disconnected; the solver slot is already released.
+                pass
 
     return Handler
 
