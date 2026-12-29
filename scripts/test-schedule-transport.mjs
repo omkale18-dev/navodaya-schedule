@@ -23,6 +23,8 @@ try {
     };
     assert.equal((await requestSolve(plan)).status, "UNKNOWN");
   }
+  globalThis.fetch=async(_url,opts)=>{assert.equal(JSON.parse(opts.body).seconds,25);assert.equal(timeoutMs,115000);return new Response(JSON.stringify({status:"UNKNOWN",assignments:[],weekly_off:[]}));};
+  await requestSolve({planning_mode:"operations",groups:[]},{strictProbe:true});
   globalThis.fetch=async()=>{throw new DOMException("timeout","TimeoutError");};
   await assert.rejects(()=>requestSolve({planning_mode:"operations",groups:[]}),/exceeded its time limit/);
   globalThis.fetch=async()=>{throw new TypeError("fetch failed");};
