@@ -22,7 +22,7 @@ function AssignmentDetails({ result, onLock, onLockOff }: ReportProps) {
   const [date, setDate] = useState("");
   const [group, setGroup] = useState("");
   const dated=result.schedule_kind==="operations";
-  const rows=dated?result.assignments.filter(a=>a.kind==="mod"||a.kind==="holiday_duty"||!!a.replaced_teacher):result.assignments;
+  const rows=useMemo(()=>dated?result.assignments.filter(a=>a.kind==="mod"||a.kind==="holiday_duty"||!!a.replaced_teacher):result.assignments,[dated,result]);
   const labels = result.teacher_labels ?? {};
   const groups = result.group_labels ?? {};
   const allDays = [...new Set([...rows.map(a => a.date), ...result.weekly_off.map(o => o.date)])].sort();
