@@ -94,6 +94,7 @@ export type Database = {
         Row: {
           is_active: boolean;
           class_teacher_id: string | null;
+          associate_teacher_id: string | null;
           display_order: number;
           group_type: Database["public"]["Enums"]["class_group"];
           id: string;
@@ -103,6 +104,7 @@ export type Database = {
         Insert: {
           is_active?: boolean;
           class_teacher_id?: string | null;
+          associate_teacher_id?: string | null;
           display_order?: number;
           group_type: Database["public"]["Enums"]["class_group"];
           id?: string;
@@ -112,6 +114,7 @@ export type Database = {
         Update: {
           is_active?: boolean;
           class_teacher_id?: string | null;
+          associate_teacher_id?: string | null;
           display_order?: number;
           group_type?: Database["public"]["Enums"]["class_group"];
           id?: string;
@@ -353,6 +356,8 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      export_school_backup: { Args: Record<string, never>; Returns: Json };
+      reset_school_data: { Args: { p_scope: string; p_confirmation: string; p_backup: Json }; Returns: undefined };
       get_schedule_master: { Args: { p_year: string }; Returns: Json };
       get_published_schedule: { Args: { p_year: string }; Returns: Json };
       save_schedule_draft: { Args: { p_year: string; p_actor: string; p_revision: string;
