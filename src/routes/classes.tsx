@@ -42,6 +42,7 @@ type ClassRow = {
   group_type: "Junior" | "Middle" | "Senior";
   stream: string;
   class_teacher_id: string | null;
+  associate_teacher_id: string | null;
   display_order: number;
 };
 
@@ -61,6 +62,7 @@ const emptyClass: Partial<ClassRow> = {
   group_type: "Junior",
   stream: "General",
   class_teacher_id: null,
+  associate_teacher_id: null,
   display_order: 0,
 };
 
@@ -105,11 +107,13 @@ function ClassesPage() {
     mutationFn: async (row: Partial<ClassRow>) => {
       const name = (row.name ?? "").trim().toUpperCase();
       if (!name) throw new Error("Class name is required.");
+      if(row.associate_teacher_id&&row.associate_teacher_id===row.class_teacher_id)throw Error("Choose different class and associate teachers.");
       const payload = {
         name,
         group_type: (row.group_type ?? "Junior") as ClassRow["group_type"],
         stream: (row.stream ?? "General").trim() || "General",
         class_teacher_id: row.class_teacher_id || null,
+        associate_teacher_id: row.associate_teacher_id || null,
         display_order: Number(row.display_order) || 0,
       };
       if (row.id) {
@@ -239,7 +243,7 @@ function ClassesPage() {
                     </div>
                     <div className="text-sm text-muted-foreground">
                       <div>Stream: {c.stream}</div>
-                      <div>Teacher: {ct?.code ?? "-"}</div>
+                      <div>Class teacher: {ct?.code ?? "-"}</div><div>Associate: {c.associate_teacher_id?teacherById.get(c.associate_teacher_id)?.code??"—":"—"}</div>
                       <div>Subjects: {count}</div>
                     </div>
                     <div className="flex justify-end gap-1">
@@ -476,6 +480,7 @@ function ClassDialog({
             </SelectContent>
           </Select>
         </div>
+        <div className="col-span-2"><Label>Associate Class Teacher</Label><Select value={editing.associate_teacher_id??NO_TEACHER} onValueChange={v=>set("associate_teacher_id",v===NO_TEACHER?null:v)}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value={NO_TEACHER}>No associate</SelectItem>{teachers.filter(t=>t.id!==editing.class_teacher_id).map(t=><SelectItem key={t.id} value={t.id}>{t.code} - {t.full_name}</SelectItem>)}</SelectContent></Select></div>
       </div>
       <DialogFooter>
         <Button onClick={() => onSave(editing)} disabled={saving}>
