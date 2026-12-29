@@ -8,7 +8,7 @@ process.env.SCHEDULER_URL = "http://localhost:8090";
 process.env.SCHEDULER_TOKEN = "test-scheduler-secret-32-characters";
 try {
   AbortSignal.timeout = ms => { timeoutMs = ms; return savedTimeout(ms); };
-  for (const [mode, seconds, deadline] of [["routine",180,210000],["operations",45,55000],[undefined,45,55000]]) {
+  for (const [mode, seconds, deadline] of [["routine",180,270000],["operations",120,210000],[undefined,45,90000]]) {
     const plan = {planning_mode:mode,groups:[{id:"g",label:"Private display label",class_id:"c",band:"junior"}]};
     globalThis.fetch = async (url, options) => {
       assert.equal(url, "http://localhost:8090/solve");
@@ -23,6 +23,10 @@ try {
     };
     assert.equal((await requestSolve(plan)).status, "UNKNOWN");
   }
+  globalThis.fetch=async()=>{throw new DOMException("timeout","TimeoutError");};
+  await assert.rejects(()=>requestSolve({planning_mode:"operations",groups:[]}),/exceeded its time limit/);
+  globalThis.fetch=async()=>{throw new TypeError("fetch failed");};
+  await assert.rejects(()=>requestSolve({planning_mode:"operations",groups:[]}),/Could not connect/);
   console.log("Scheduler transport budgets and privacy checks passed.");
 } finally {
   globalThis.fetch = savedFetch;
