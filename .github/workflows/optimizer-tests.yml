@@ -130,5 +130,6 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f scripts/test-schedule-versions.sql
           psql -v ON_ERROR_STOP=1 -f scripts/test-schedule-reviewed-import.sql
           psql -v ON_ERROR_STOP=1 -f scripts/test-schedule-routine-publication.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/test-schedule-data-management.sql
 
 
