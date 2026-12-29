@@ -53,8 +53,7 @@ assert.equal(coverSheet.getCell("G5").text,"T1 — Teacher One");
 assert.equal(coverSheet.getCell("H5").text,"Compensatory weekly off");
 assert.equal(coverSheet.getCell("I5").value.toISOString().slice(0,10),holiday);
 console.log("PASS: explicit original/replacement and weekly-off reason in cover register");
-// Multiweek export should not squeeze a month of class/teacher rows onto one
-// page. The month label and all complete-week register records are preserved.
+// Monthly duty workbooks never contain recurring timetable grids.
 const monthly=structuredClone(fixture);
 monthly.schedule_kind="operations";monthly.operations_month="2027-01";
 const shift=(d,n)=>new Date(Date.parse(d+"T00:00:00Z")+n*86400000).toISOString().slice(0,10);
@@ -63,10 +62,15 @@ monthly.weekly_off=Array.from({length:5},(_,i)=>fixture.weekly_off.map(o=>({...o
 monthly.report_metadata.calendar=Array.from({length:5},(_,i)=>fixture.report_metadata.calendar.map(d=>({...d,id:shift(d.id,i*7)}))).flat();
 monthly.activity_labels=Object.fromEntries(Array.from({length:5},(_,i)=>[i+":h1","Aravali"]));
 const monthWorkbook=buildScheduleWorkbook(monthly,{...ctx,end:shift(date2,28)});
-assert(monthWorkbook.getWorksheet("Class TT").getCell("A3").text.includes("2027-01 | Full duty weeks"));
-assert.equal(monthWorkbook.getWorksheet("Assignments").rowCount,4+monthly.assignments.length);
-assert.equal(monthWorkbook.getWorksheet("Class TT").getSheetValues().filter(Boolean).map(x=>x[1]).filter(x=>typeof x==="string"&&x.startsWith("VI-A · ")).length,5);
-assert.equal(monthWorkbook.getWorksheet("Remedial").getSheetValues().filter(Boolean).map(x=>x[1]).filter(x=>typeof x==="string"&&x.includes("classes 1–3")).length,5);
+assert(monthWorkbook.getWorksheet("MOD Duty").getCell("A3").text.includes("2027-01 | Full duty weeks"));
+assert.equal(monthWorkbook.getWorksheet("Assignments").rowCount,4+monthly.assignments.filter(a=>a.kind==="mod"||a.kind==="holiday_duty"||a.replaced_teacher).length);
+for(const name of ["Class TT","Teacher TT","Day-wise TT","Remedial","Evening Study"])assert.equal(monthWorkbook.getWorksheet(name),undefined);
 const reopened=new ExcelJS.Workbook();await reopened.xlsx.load(await monthWorkbook.xlsx.writeBuffer());
 assert.equal(reopened.getWorksheet("Weekly Off").rowCount,4+monthly.weekly_off.length+2);
-console.log("PASS: monthly Excel uses separate complete-week pages and preserves all assignment and off records");
+const routine=structuredClone(fixture);routine.schedule_kind="routine";routine.assignments=routine.assignments.filter(a=>["class","remedial","evening"].includes(a.kind));routine.weekly_off=[];routine.report_metadata.calendar=routine.report_metadata.calendar.filter(d=>d.teaching);
+const regularWorkbook=buildScheduleWorkbook(routine,ctx);
+assert.deepEqual(regularWorkbook.worksheets.map(w=>w.name),["Class TT","Teacher TT","Day-wise TT","Remedial","Evening Study","Workload","Assignments"]);
+assert(regularWorkbook.getWorksheet("Class TT").getCell("A3").text.includes("Recurring Monday–Saturday"));
+assert.equal(regularWorkbook.getWorksheet("Class TT").getSheetValues().filter(Boolean).filter(row=>row[1]==="VI-A").length,1);
+assert.equal(regularWorkbook.getWorksheet("Assignments").rowCount,4+routine.assignments.length);
+console.log("PASS: regular workbook contains one recurring timetable per class; monthly workbook contains dated registers and changed assignments only");
