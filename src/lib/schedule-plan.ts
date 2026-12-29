@@ -9,6 +9,13 @@ export type Master = {
     parallel_teacher_id?: string | null; periods_per_week: number;
     allocations?: unknown }[];
 };
+export function isModEligible(t: Master["teachers"][number]): boolean {
+  const designation = (t.designation ?? "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+  const code = t.code.trim().toUpperCase();
+  return t.is_active && (t.category ?? "").trim().toUpperCase() !== "ADMIN" &&
+    !/\b(?:PRINCIPAL|PRIN|VP|VICE PRINCIPAL|VICE PRIN|V P)\b/.test(designation) &&
+    !["PRIN", "PRINCIPAL", "VP", "V.P.", "VICE PRINCIPAL"].includes(code);
+}
 export type MasterSnapshot = { data: Master; revision: string; published_id: string | null };
 export type Kind = "class" | "remedial" | "evening" | "mod" | "holiday_duty";
 export type PlanTeacher = { id: string; subjects: string[]; roles: Kind[]; active: boolean;
@@ -194,7 +201,7 @@ export function makePlan(master: Master, monday: string): { plan: Plan; warnings
     const gender = imported ? /FEMALE/.test(designation) || /^(MRS|MS)\b/.test(honorific) ? "female" :
       /MALE/.test(designation) || /^MR\b/.test(honorific) ? "male" : undefined : undefined;
     return { id: t.id, active: t.is_active, subjects: [...ids], gender, roles: [
-        ...(imported && t.is_active ? ["mod" as const, ...(gender ? ["holiday_duty" as const] : [])] : []),
+        ...(imported && t.is_active ? [...(isModEligible(t) ? ["mod" as const] : []), ...(gender ? ["holiday_duty" as const] : [])] : []),
         ...(t.max_remedial > 0 ? ["remedial" as const] : []),
         ...(t.max_evening > 0 && (!imported || gender) ? ["evening" as const] : []),
       ], max_main_weekly: t.max_main_periods, max_remedial_weekly: t.max_remedial,
@@ -329,6 +336,9 @@ export function validatePlan(raw: unknown, master: Master): Plan {
       category === "TGT" || (!category && /^TGT\b/.test(designation)) ? 1 : 2;
     must(Array.isArray(t.subjects) && t.subjects.every(s => subjectIds.has(s)), "Invalid teacher subject list");
     must(Array.isArray(t.roles) && t.roles.every(k => kinds.has(k)), "Invalid teacher role list");
+    // Enforce the current school roster even when a saved routine has outdated roles.
+    t.roles = t.roles.filter(k => k !== "mod");
+    if (t.active && isModEligible(live!)) t.roles.push("mod");
     must(t.unavailable_dates === undefined || (Array.isArray(t.unavailable_dates) && t.unavailable_dates.every(d=>dates.has(d))), "Invalid unavailable dates");
     if (routine) t.unavailable_dates = [];
     must(t.gender === undefined || ["male", "female"].includes(t.gender), "Invalid teacher gender");
