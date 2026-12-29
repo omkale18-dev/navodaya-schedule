@@ -163,7 +163,7 @@ function TeachersPage() {
 
       <label className="flex items-center gap-2 text-sm mb-3"><input type="checkbox" checked={showInactive} onChange={e=>setShowInactive(e.target.checked)}/> Show archived/inactive staff ({teachers.length-activeCount})</label>
       <Input
-        placeholder="Search by name, code, designation, subject..."
+        placeholder="Search teachers..."
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         className="mb-4 max-w-md"
