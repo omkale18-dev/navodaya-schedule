@@ -138,7 +138,7 @@ export const generateScheduleDraft = createServerFn({ method: "POST" })
     let result: SolveResult;
     if(plan.planning_mode==="operations"&&plan.policy?.allow_off_supervision===true){
       const strict=structuredClone(plan);delete strict.policy!.allow_off_supervision;
-      result=await requestSolve(strict);
+      result=await requestSolve(strict,{strictProbe:true});
       if(["INFEASIBLE","UNKNOWN"].includes(result.status))result=await requestSolve(plan);
     }else result=await requestSolve(plan);
     if (!["OPTIMAL", "FEASIBLE"].includes(result.status)) {
@@ -175,7 +175,7 @@ export const generateMonthDraft=createServerFn({method:"POST"}).middleware([requ
       Object.assign(candidate,p);
       if(p.policy?.allow_off_supervision===true){
         const strict=structuredClone(p);delete strict.policy!.allow_off_supervision;
-        const solved=await requestSolve(strict);
+        const solved=await requestSolve(strict,{strictProbe:true});
         if(!["UNKNOWN","INFEASIBLE"].includes(solved.status))return solved;
       }
       return requestSolve(p);
