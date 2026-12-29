@@ -23,10 +23,10 @@ const nav = [
   { to: "/teachers", label: "Teachers", icon: Users },
   { to: "/classes", label: "Classes", icon: GraduationCap },
   { to: "/subjects", label: "Subjects", icon: BookOpen },
-  { to: "/import", label: "Import", icon: UploadCloud },
-  { to: "/generate", label: "Generate", icon: Wand2 },
-  { to: "/timetable", label: "Timetable", icon: Calendar },
-  { to: "/operations", label: "Duties & cover", icon: ClipboardList },
+  { to: "/import", label: "Import & school setup", icon: UploadCloud },
+  { to: "/generate", label: "Generate schedules", icon: Wand2 },
+  { to: "/timetable", label: "Regular timetable", icon: Calendar },
+  { to: "/operations", label: "Monthly duties & cover", icon: ClipboardList },
   { to: "/workload", label: "Workload & reports", icon: Activity },
 ];
 
