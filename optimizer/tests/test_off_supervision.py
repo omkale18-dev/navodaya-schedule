@@ -95,3 +95,16 @@ class WeeklyOffCoverTests(unittest.TestCase):
         for t in plan["teachers"][6:]:
             t["unavailable_dates"]=dates
         self.assertEqual(solve(plan,seconds=10)["status"],"INFEASIBLE")
+
+    def test_mod_category_order_repeats_only_after_full_round(self):
+        plan=self.snapshot()
+        dates=[f"2027-04-{day:02d}" for day in range(5,11)]
+        plan["calendar"]=[{"id":d,"teaching":True,"require_mod":True} for d in dates]
+        plan["teachers"]=[{"id":f"t{i}","subjects":["math"],"roles":["mod"],"mod_rank":i}
+                          for i in range(3)]
+        plan["activities"]=[{"id":f"mod-{d}","kind":"mod","dates":[d],
+                             "min_count":1,"max_count":1} for d in dates]
+        out=solve(plan,seconds=10)
+        self.assertIn(out["status"],("FEASIBLE","OPTIMAL"))
+        mods=sorted((a for a in out["assignments"] if a["kind"]=="mod"),key=lambda a:a["date"])
+        self.assertEqual([a["teacher"] for a in mods],["t0","t1","t2","t0","t1","t2"])
