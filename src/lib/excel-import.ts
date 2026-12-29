@@ -934,3 +934,10 @@ export async function saveHistoricalImport(d: import("./historical-import").Hist
   if (error) throw Error(error.message);
   return data as unknown as ImportResult;
 }
+
+export async function saveStandardImport(d: import("./standard-import").StandardDraft,useRoster:boolean):Promise<ImportResult>{
+ const {standardErrors}=await import("./standard-import");const errors=standardErrors(d);if(errors.length)throw Error(errors.join("; "));
+ // Directory-only class updates must not accidentally remove existing class teachers.
+ if(!d.replace_curriculum&&d.classes.length){const {data,error}=await supabase.from("classes").select("name,class_teacher_id");if(error)throw Error(error.message);const existing=new Set(data.filter(c=>c.class_teacher_id).map(c=>c.name));if(d.classes.some(c=>existing.has(c.name)&&!c.class_teacher_code))throw Error("Supply the current class teacher code for existing assigned classes.");}
+ const {data,error}=await supabase.rpc("import_school_data",{draft:JSON.parse(JSON.stringify({...d,use_uploaded_roster:d.replace_curriculum&&useRoster}))});if(error)throw Error(error.message);return data as unknown as ImportResult;
+}
