@@ -171,7 +171,7 @@ function ClassesPage() {
       qc.invalidateQueries({ queryKey: ["class_subjects"] });
       setMappingDialogOpen(false);
       setEditingMapping(null);
-      toast.success("Subject mapping saved");
+      toast.success("Subject allocation saved");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -183,7 +183,7 @@ function ClassesPage() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["class_subjects"] });
-      toast.success("Subject mapping removed");
+      toast.success("Subject allocation removed");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -267,7 +267,7 @@ function ClassesPage() {
                         variant="ghost"
                         onClick={() => {
                           if (
-                            confirm(`Delete ${c.name}? Its subject mappings will also be removed.`)
+                            confirm(`Delete ${c.name} and its subject allocations?`)
                           )
                             removeClass.mutate(c.id);
                         }}
@@ -289,7 +289,7 @@ function ClassesPage() {
           <div>
             <h2 className="text-xl font-semibold">Class Subject Period Mapping</h2>
             <p className="text-sm text-muted-foreground">
-              Set weekly periods and teachers used by the generator.
+              Assign teachers and weekly periods.
             </p>
           </div>
           <div className="flex gap-2">
