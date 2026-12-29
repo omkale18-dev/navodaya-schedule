@@ -147,20 +147,20 @@ function GeneratePage() {
     finally{setBusy("");}
   }
   const dates=plan?teachingDates(plan):[];
-  return <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-5">
+  return <div className="p-2 sm:p-4 lg:p-6 max-w-7xl mx-auto space-y-5">
     <header><h1 className="text-3xl font-semibold tracking-tight">Generate timetable</h1><p className="text-muted-foreground mt-1">Create timetables and plan duties.</p></header>
     {!active&&<Card className="p-4 space-y-2"><h2 className="font-semibold">Set academic year</h2><p className="text-sm text-muted-foreground">Choose the academic year for the imported school records.</p><input className={field} value={yearLabel} placeholder="YYYY-YY" onChange={e=>setYearLabel(e.target.value)}/><Button disabled={!/^\d{4}-\d{2}$/.test(yearLabel)||!!busy} onClick={async()=>{setBusy("Setting academic year…");try{const {supabase}=await import("@/integrations/supabase/client");const {error}=await supabase.from("academic_years").insert({year_label:yearLabel,is_active:true});if(error)throw error;await qc.invalidateQueries({queryKey:["academic_years"]});}catch(e){setFailure(friendlyError(e instanceof Error?e:"Could not set academic year."));}finally{setBusy("");}}}>Set academic year</Button></Card>}
     <nav aria-label="Scheduling steps" className="flex flex-wrap gap-2">{steps.map((s,i)=><Button key={s} size="sm" variant={step===i?"default":"outline"} aria-current={step===i?"step":undefined} disabled={!!busy||(i>0&&!plan)||(i===5&&!review)||(plan?.planning_mode==="operations"&&i>=1&&(i<=3||!!plan.operations_month&&i===4))} onClick={()=>{setStep(i);setFailure("");}}>{i+1}. {s}</Button>)}</nav>
     {failure&&<Card role="alert" className="p-4 border-destructive text-sm flex gap-2"><AlertTriangle className="h-5 w-5 shrink-0"/>{failure}</Card>}
-    {busy&&<Card className="p-4 text-sm" role="status">{busy}</Card>}
+    {busy&&<Card className="p-4 text-sm flex items-center gap-3" role="status"><span className="size-5 shrink-0 rounded-full border-2 border-primary/25 border-t-primary motion-safe:animate-spin" aria-hidden="true"/>{busy}</Card>}
     {step===0&&<div className="space-y-4">
       <div className="grid md:grid-cols-2 gap-4">
-        <Card className="p-5 space-y-3"><h2 className="font-semibold text-lg">Regular timetable</h2>
+        <Card className="p-5 space-y-3 border-t-4 border-t-primary/60"><h2 className="font-semibold text-lg">Regular timetable</h2>
           <p className="text-sm text-muted-foreground">Create the regular Monday–Saturday timetable. It repeats each week.</p>
           <Button disabled={!active||!!busy} onClick={()=>createPlan("routine")}>Prepare regular timetable</Button>
           {published.data?.result.schedule_kind==="routine"||published.data?.routine?<p className="text-sm text-emerald-600">Regular timetable published.</p>:null}
         </Card>
-        <Card id="weekly-duties" className="p-5 space-y-3"><h2 className="font-semibold text-lg">Monthly / weekly duties & offs</h2>
+        <Card id="weekly-duties" className="p-5 space-y-3 border-t-4 border-t-[#9b8868]"><h2 className="font-semibold text-lg">Monthly duties & weekly offs</h2>
           <p className="text-sm text-muted-foreground">Plan MOD, Sunday duties, weekly offs and substitutes. Lessons stay the same.</p>
           <div className="flex gap-2"><Button size="sm" variant={dutyScope==="month"?"default":"outline"} disabled={!!busy} onClick={()=>{setDutyScope("month");setMonthReviewed(false);}}>Monthly</Button><Button size="sm" variant={dutyScope==="week"?"default":"outline"} disabled={!!busy} onClick={()=>setDutyScope("week")}>Single week</Button></div>
           {dutyScope==="month"?<><label className="text-sm">Select month<input className={field+" block mt-1"} type="month" value={month} disabled={!!busy} onChange={e=>{setMonth(e.target.value);setMonthReviewed(false);}}/></label>
