@@ -1,5 +1,5 @@
 import { Link, Outlet, useRouterState, useRouteContext, useRouter } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,10 @@ import {
   ClipboardList,
   UploadCloud,
   LogOut,
+  Menu,
+  X,
+  School,
+  CircleUserRound,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -23,16 +27,17 @@ const nav = [
   { to: "/teachers", label: "Teachers", icon: Users },
   { to: "/classes", label: "Classes", icon: GraduationCap },
   { to: "/subjects", label: "Subjects", icon: BookOpen },
-  { to: "/import", label: "Import & school setup", icon: UploadCloud },
-  { to: "/generate", label: "Generate schedules", icon: Wand2 },
+  { to: "/import", label: "School setup", icon: UploadCloud },
+  { to: "/generate", label: "Generate timetable", icon: Wand2 },
   { to: "/timetable", label: "Regular timetable", icon: Calendar },
-  { to: "/operations", label: "Monthly duties & cover", icon: ClipboardList },
-  { to: "/workload", label: "Workload & reports", icon: Activity },
+  { to: "/operations", label: "Monthly duties", icon: ClipboardList },
+  { to: "/workload", label: "Reports", icon: Activity },
 ];
 
 export function AppLayout() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const { access } = useRouteContext({ from: "__root__" });
+  const [menuOpen, setMenuOpen] = useState(false);
   const qc = useQueryClient();
   const router = useRouter();
   useEffect(() => {
@@ -48,61 +53,46 @@ export function AppLayout() {
     });
     return () => data.subscription.unsubscribe();
   }, [qc, router]);
+  useEffect(() => { setMenuOpen(false); }, [path]);
   if (["/login", "/reset-password"].includes(path)) return <Outlet />;
   async function signOut() {
     const { error } = await supabase.auth.signOut({ scope: "local" });
     if (error) toast.error(error.message);
   }
+  const visible = nav.filter(n => access?.role === "admin" || ["/", "/workload", "/timetable", "/export"].includes(n.to));
   return (
-    <div className="flex min-h-screen w-full bg-background">
-      <aside className="w-64 shrink-0 bg-sidebar text-sidebar-foreground flex flex-col border-r border-sidebar-border">
-        <div className="p-5 border-b border-sidebar-border">
-          <div className="text-xs uppercase tracking-wider text-sidebar-foreground/60">
-            PM Shri School
-          </div>
-          <div className="text-base font-semibold leading-tight mt-1">JNV Satara</div>
-          <div className="text-xs text-sidebar-foreground/60 mt-0.5">Timetable Generator</div>
+    <div className="school-shell min-h-screen bg-background p-3 md:p-5">
+      <a href="#school-content" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-card focus:p-3">Skip to content</a>
+      <header className="school-topbar mx-auto mb-4 flex max-w-[112rem] items-center justify-between gap-3 px-1 py-1">
+        <Link to="/" className="flex items-center gap-3 min-w-0">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground"><School className="size-6" aria-hidden="true"/></span>
+          <span className="min-w-0"><span className="block text-lg font-semibold leading-tight">JNV Satara</span><span className="block text-xs text-muted-foreground">Timetable management · PM Shri School</span></span>
+        </Link>
+        <div className="flex items-center gap-2">
+          <div className="hidden sm:flex items-center gap-2 text-sm"><CircleUserRound className="size-5 text-primary"/><span className="capitalize">{access?.role}</span></div>
+          <Button variant="outline" size="sm" className="md:hidden" onClick={()=>setMenuOpen(v=>!v)} aria-label={menuOpen?"Close navigation":"Open navigation"} aria-expanded={menuOpen} aria-controls="school-navigation">{menuOpen?<X/>:<Menu/>} Menu</Button>
         </div>
-        <nav className="flex-1 p-3 space-y-1">
-          {nav
-            .filter(
-              (n) =>
-                access?.role === "admin" ||
-                ["/", "/workload", "/timetable", "/export"].includes(n.to),
-            )
-            .map((n) => {
-              const active = path === n.to;
-              const Icon = n.icon;
-              return (
-                <Link
-                  key={n.to}
-                  to={n.to}
-                  className={cn(
-                    "flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors",
-                    active
-                      ? "bg-sidebar-primary text-sidebar-primary-foreground font-medium"
-                      : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                  )}
-                >
-                  <Icon className="h-4 w-4" />
-                  {n.label}
-                </Link>
-              );
+      </header>
+      <div className="mx-auto flex max-w-[112rem] items-start gap-5">
+        <aside id="school-navigation" className={cn("school-navigation w-full md:w-60 shrink-0 rounded-2xl border border-sidebar-border bg-sidebar text-sidebar-foreground p-3 shadow-sm md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto",menuOpen?"absolute left-3 right-3 top-[5rem] z-40 w-auto md:static md:w-60":"hidden md:block")}>
+          <nav aria-label="Main navigation" className="space-y-1">
+            {visible.map((n)=>{
+              const active=path===n.to, Icon=n.icon;
+              return <Link key={n.to} to={n.to} onClick={()=>setMenuOpen(false)} aria-current={active?"page":undefined} className={cn("flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",active?"bg-sidebar-primary text-sidebar-primary-foreground font-semibold":"text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground")}>
+                <Icon className="size-[18px] shrink-0" aria-hidden="true"/>{n.label}
+              </Link>;
             })}
-        </nav>
-        <div className="p-4 border-t border-sidebar-border text-xs text-sidebar-foreground/50">
-          <p className="break-all mb-2">{access?.email}</p>
-          <p className="capitalize mb-2">{access?.role}</p>
-          <Button variant="outline" size="sm" onClick={signOut}>
-            <LogOut className="mr-2 h-4 w-4" />
-            Sign out
-          </Button>
-        </div>
-      </aside>
-      <main className="min-w-0 flex-1 overflow-auto">
-        <Outlet />
-      </main>
+          </nav>
+          <div className="mt-5 border-t border-sidebar-border px-2 pt-4 text-xs text-muted-foreground">
+            <p className="mb-1 break-all">{access?.email}</p>
+            <p className="mb-3 capitalize">{access?.role}</p>
+            <Button variant="outline" size="sm" className="w-full justify-start" onClick={signOut}><LogOut className="size-4"/>Sign out</Button>
+          </div>
+        </aside>
+        <main id="school-content" className="school-main min-w-0 flex-1">
+          <Outlet />
+        </main>
+      </div>
     </div>
   );
 }
-
