@@ -421,6 +421,8 @@ def build(snapshot):
     if snapshot.get("planning_mode") == "operations" and mod_pool:
         history = {tid: integer(teachers[tid].get("duty_history", {}).get("mod", 0), "MOD history")
                    for tid in mod_pool}
+        rank = {tid: integer(teachers[tid].get("mod_rank", 2), "MOD category rank", 0, 2)
+                for tid in mod_pool}
         by_date = defaultdict(list)
         for c, i in candidates.items():
             if activities[c.activity]["kind"] == "mod":
@@ -429,8 +431,9 @@ def build(snapshot):
         for d in sorted(by_date):
             for tid, i in by_date[d]:
                 for other in sorted(mod_pool - {tid}):
-                    delta = history[other] - history[tid]
-                    # If selected: own prior count <= other prior count.
+                    # Earlier categories win ties in the current rotation round.
+                    delta = history[other] - history[tid] - int(rank[other] < rank[tid])
+                    # If selected: own prior count is lower, or tied with precedence.
                     # Otherwise the big-M bound makes the row redundant.
                     m = max(0, len(prior_mod[tid]) - delta)
                     model.add([(v, 1) for v in prior_mod[tid]] +
