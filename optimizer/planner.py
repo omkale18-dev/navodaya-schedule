@@ -395,6 +395,10 @@ def build(snapshot):
     for week in weeks:
         for tid in active:
             t = teachers[tid]
+            # MOD is a rotating daily duty, not a week-long posting.
+            # Never silently assign the same teacher twice in an operations week.
+            if snapshot.get("planning_mode") == "operations":
+                model.add(weekly_counts[tid, week, "mod"], hi=1, label=f"weekly MOD rotation {tid}/{week}")
             for kind, cap_key in (("class", "max_main_weekly"), ("remedial", "max_remedial_weekly"),
                                   ("evening", "max_evening_weekly")):
                 if cap_key in t:
