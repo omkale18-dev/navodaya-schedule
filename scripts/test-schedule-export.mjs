@@ -29,6 +29,8 @@ assert(includes("MOD Duty","Group MOD"));
 assert(includes("Holiday Duty","Aravali"));
 assert(includes("Holiday Duty","Not specified"));
 assert(includes("Weekly Off","Aravali"));
+assert.equal(wb.getWorksheet("Weekly Off").getCell("I4").text,"Supervision class / group");
+assert.equal(wb.getWorksheet("Substitutions").getCell("J4").text,"Sign");
 assert(includes("Combined Duty","Aravali: T3"));
 assert.equal(wb.getWorksheet("Assignments").rowCount,4+fixture.assignments.length);
 assert.equal(values("Assignments").slice(4).reduce((n,row)=>n+row[7],0),6);
@@ -52,6 +54,7 @@ assert.equal(coverSheet.getCell("F5").text,"T3 — Teacher Three");
 assert.equal(coverSheet.getCell("G5").text,"T1 — Teacher One");
 assert.equal(coverSheet.getCell("H5").text,"Compensatory weekly off");
 assert.equal(coverSheet.getCell("I5").value.toISOString().slice(0,10),holiday);
+assert.equal(coverWorkbook.getWorksheet("Weekly Off").getCell("K5").value,1);
 console.log("PASS: explicit original/replacement and weekly-off reason in cover register");
 // Monthly duty workbooks never contain recurring timetable grids.
 const monthly=structuredClone(fixture);
@@ -67,6 +70,8 @@ assert.equal(monthWorkbook.getWorksheet("Assignments").rowCount,4+monthly.assign
 for(const name of ["Class TT","Teacher TT","Day-wise TT","Remedial","Evening Study"])assert.equal(monthWorkbook.getWorksheet(name),undefined);
 const reopened=new ExcelJS.Workbook();await reopened.xlsx.load(await monthWorkbook.xlsx.writeBuffer());
 assert.equal(reopened.getWorksheet("Weekly Off").rowCount,4+monthly.weekly_off.length+2);
+assert(reopened.getWorksheet("Combined Duty").getSheetValues().flat().includes("Boundary week"));
+assert(reopened.getWorksheet("Combined Duty").getSheetValues().flat().includes("Selected month"));
 const routine=structuredClone(fixture);routine.schedule_kind="routine";routine.assignments=routine.assignments.filter(a=>["class","remedial","evening"].includes(a.kind));routine.weekly_off=[];routine.report_metadata.calendar=routine.report_metadata.calendar.filter(d=>d.teaching);
 const regularWorkbook=buildScheduleWorkbook(routine,ctx);
 assert.deepEqual(regularWorkbook.worksheets.map(w=>w.name),["Class TT","Teacher TT","Day-wise TT","Remedial","Evening Study","Workload","Assignments"]);
