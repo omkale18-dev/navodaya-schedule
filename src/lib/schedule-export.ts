@@ -5,7 +5,7 @@ import type { SolveResult, Assignment } from "./schedule-plan.ts";
 import { clock } from "./schedule-plan.ts";
 import { assignmentLabel, buildGrid, combinedDuties, dayName, designation, groupDescription,
   coverRows, orderedAssignments, reportingWeeks, sessionGrid, reportClasses, reportDates, subjectName, teacherCode, teacherIds, teacherName,
-  timeLabel, workloadBuckets, workloadKinds, workloadRows, type ReportGrid, type WorkloadScope } from "./schedule-views.ts";
+  timeLabel, weeklyOffRows, dutyMonthLabel, workloadBuckets, workloadKinds, workloadRows, type ReportGrid, type WorkloadScope } from "./schedule-views.ts";
 
 export type ExportContext = {start:string;end:string;status:string;yearLabel?:string;recurring?:boolean;planningMonth?:string};
 type Value = string|number|Date|null;
@@ -139,17 +139,17 @@ export function buildScheduleWorkbook(r:SolveResult,ctx:ExportContext) {
   tableSheet(wb,"Holiday Duty","HOLIDAY GROUP DUTY REGISTER",ctx,["Sr. no.","Duty date","Day","Teacher","Designation","House / role","Duty time","Class / group","Compensatory off","Sign"],
     holiday.map((a,i)=>[i+1,reportDate(a.date),dayName(a.date),teacherName(r,a.teacher),designation(r,a.teacher),assignmentLabel(r,a),timeLabel(a),a.groups.length?groupDescription(r,a.groups):"Not specified",offFor(a)?reportDate(offFor(a)!.date):"Not allocated",""]),
     [9,16,10,33,22,20,18,25,18,12],{signature:true,emptyMessage:dutyMessage});
-  const offs=[...r.weekly_off].sort((a,b)=>a.date.localeCompare(b.date)||teacherName(r,a.teacher).localeCompare(teacherName(r,b.teacher)));
-  tableSheet(wb,"Weekly Off","COMPENSATORY WEEKLY OFF REGISTER",ctx,["Sr. no.","Off date","Day","Teacher","Designation","Holiday duty date","House / role","Sign"],
-    offs.map((o,i)=>[i+1,reportDate(o.date),dayName(o.date),teacherName(r,o.teacher),designation(r,o.teacher),reportDate(o.duty_date),holiday.filter(a=>a.teacher===o.teacher&&a.date===o.duty_date).map(a=>assignmentLabel(r,a)).join(", "),""]),
-    [9,17,11,34,23,19,22,14],{signature:true,emptyMessage:dutyMessage});
-  tableSheet(wb,"Combined Duty","ALL SCHEDULED DUTIES",ctx,["Sr. no.","Date","Day","MOD","Holiday group duty","Weekly off"],
+  const offs=weeklyOffRows(r);
+  tableSheet(wb,"Weekly Off","COMPENSATORY WEEKLY OFF REGISTER",ctx,["Sr. no.","Off date","Day","Teacher","Designation","Holiday duty date","House / role","Sign","Supervision class / group","Duty time","Covered sessions"],
+    offs.map(({off:o,house,supervision,dutyTime,covered},i)=>[i+1,reportDate(o.date),dayName(o.date),teacherName(r,o.teacher),designation(r,o.teacher),reportDate(o.duty_date),house,"",supervision,dutyTime,covered]),
+    [9,17,11,30,20,19,20,12,27,17,13],{signature:true,emptyMessage:dutyMessage});
+  tableSheet(wb,"Combined Duty","ALL SCHEDULED DUTIES",ctx,["Sr. no.","Date","Day","MOD","Holiday group duty","Weekly off",...(r.operations_month?["Month scope"]:[])],
     daily.map((d,i)=>[i+1,reportDate(d.date),dayName(d.date),d.mod.map(a=>teacherCode(r,a.teacher)).join(", ")|| (d.holiday.length?"Group MOD":""),d.holiday.map(a=>assignmentLabel(r,a)+": "+teacherCode(r,a.teacher)).join("\n"),
-      d.off.map(o=>teacherCode(r,o.teacher)).join(", ")]),
-    [9,16,11,20,33,25],{signature:true});
-  tableSheet(wb,"Substitutions","DATED TEACHER COVER REGISTER",ctx,["Date","Time","Class / group","Activity","Subject / mode","Original teacher","Replacement teacher","Reason","Duty date"],
-    coverRows(r).map(({assignment:a,original,replacement,reason,dutyDate})=>[reportDate(a.date),timeLabel(a),groupDescription(r,a.groups),assignmentLabel(r,a),subjectName(r,a),teacherName(r,original),teacherName(r,replacement),reason,dutyDate?date(dutyDate):null]),
-    [16,17,30,20,20,30,30,26,16],{emptyMessage:ctx.recurring?dutyMessage:"No changed sessions recorded."});
+      d.off.map(o=>teacherCode(r,o.teacher)).join(", "),...(r.operations_month?[dutyMonthLabel(r,d.date)||"Selected month"]:[])]),
+    [9,16,11,20,33,25,...(r.operations_month?[19]:[])],{signature:true});
+  tableSheet(wb,"Substitutions","DATED TEACHER COVER REGISTER",ctx,["Date","Time","Class / group","Activity","Subject / mode","Original teacher","Replacement teacher","Reason","Duty date","Sign"],
+    coverRows(r).map(({assignment:a,original,replacement,reason,dutyDate})=>[reportDate(a.date),timeLabel(a),groupDescription(r,a.groups),assignmentLabel(r,a),subjectName(r,a),teacherName(r,original),teacherName(r,replacement),reason,dutyDate?date(dutyDate):null,""]),
+    [16,17,30,20,20,30,30,26,16,12],{emptyMessage:ctx.recurring?dutyMessage:"No changed sessions recorded."});
   }
   const workload:Value[][]=[];
   for(const scope of (ctx.recurring?["horizon"]:["horizon","week","month"]) as WorkloadScope[])for(const bucket of workloadBuckets(r,scope))for(const row of workloadRows(r,scope,bucket.id)){
