@@ -4,7 +4,7 @@ import { academicYearsQuery, publishedScheduleQuery } from "@/lib/queries";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { CoverRegister } from "@/components/CoverRegister";
-import { ScheduleReport } from "@/components/ScheduleReport";
+import { ScheduleDownload, ScheduleReport } from "@/components/ScheduleReport";
 import { SubstitutionPanel } from "@/components/SubstitutionPanel";
 
 export const Route=createFileRoute("/operations")({component:Operations});
@@ -21,6 +21,7 @@ function Operations(){
     <Card className="p-5 space-y-3"><h2 className="font-semibold">{week?"Published duty plan: "+week.horizon_start+" – "+week.horizon_end:"No dated duty plan published"}</h2>
       <p className="text-sm text-muted-foreground">{routine?"Select the month or teaching week, generate and publish the duty plan. The regular timetable stays fixed.":"First publish a verified regular timetable. This establishes the lessons that must be covered during weekly offs."}</p>
       <Button asChild><Link to="/generate" hash={routine?"weekly-duties":undefined}>{routine?"Plan / review duties":"Generate / publish regular timetable"}</Link></Button>
+      {week&&<ScheduleDownload result={week.result} start={week.horizon_start} end={week.horizon_end} status="published" yearLabel={year?.year_label}/>}
       {week&&<Button asChild variant="outline"><Link to="/workload" search={{version:week.id}}>Workload & reports</Link></Button>}
     </Card>}
     {week&&year&&<><CoverRegister result={week.result}/><SubstitutionPanel key={week.id} year={year.id} version={week} onDraft={id=>{void nav({to:"/generate",search:{version:id}});}}/><ScheduleReport result={week.result}/></>}
