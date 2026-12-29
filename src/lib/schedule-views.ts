@@ -114,7 +114,7 @@ function duties(r:SolveResult,as:Assignment[],teacher:string,date:string){
 export function buildGrid(r:SolveResult,scope:ReportScope,id:string,compact=false):ReportGrid {
   const classes=reportClasses(r),cls=classes.find(c=>c.id===id);
   const groups=scope==="class"?cls?.groups??[]:undefined;
-  const columns=[...academicColumns(r,groups),...extras,...(scope==="class"?[]:[dutyColumn])];
+  const columns=[...academicColumns(r,groups),...extras,...(scope==="class"||r.schedule_kind==="routine"?[]:[dutyColumn])];
   const dates=scope==="class"?teachingDates(r):reportDates(r);
   const selectors=scope==="day"?teacherIds(r).map(t=>({id:t,date:id,label:teacherName(r,t),detail:designation(r,t)})):dates.map(d=>({id:scope==="teacher"?id:"",date:d,label:scheduleDayLabel(r,d),detail:undefined}));
   const rows=selectors.map(s=>{
