@@ -24,16 +24,19 @@ assert.deepEqual(monthWeeks("2027-05").end,"2027-06-05");
 assert.throws(()=>monthWeeks("2027-13"),/valid planning month/);
 const dir=mkdtempSync(join(tmpdir(),"month-test-"));
 let calls=0;
+let lastTeam=new Set();
 const solve=async p=>{
  calls++;
+ if(calls>1)assert.deepEqual(new Set(p.teachers.filter(t=>t.duty_history?.holiday_recent===1).map(t=>t.id)),lastTeam);
  if(actual){
   const f=join(dir,"week.json");writeFileSync(f,JSON.stringify(validatePlan(p,master)));
   const cp=spawnSync("python",["-m","optimizer",f,"--seconds","15"],{encoding:"utf8",maxBuffer:12_000_000});
-  assert.equal(cp.status,0,cp.stderr||cp.stdout);return JSON.parse(cp.stdout);
+  assert.equal(cp.status,0,cp.stderr||cp.stdout);const out=JSON.parse(cp.stdout);lastTeam=new Set(out.assignments.filter(a=>a.kind==="holiday_duty").map(a=>a.teacher));return out;
  }
  // Fixed lesson and duty records stand in for a verified solver response.
  const assignments=p.activities.map((a,i)=>({activity:a.id,kind:a.kind,date:a.dates[0],teacher:a.preferred_teacher??teachers[i%teachers.length].id,start:a.windows?.[0][0]??0,end:a.windows?.[0][1]??1440,period_count:a.kind==="class"?a.min_count:0,groups:a.groups??[],subject:a.subject??null,mode:a.mode}));
  const weekly_off=assignments.filter(a=>a.kind==="holiday_duty").map((a,i)=>({teacher:a.teacher,duty_date:a.date,date:p.calendar[i+1].id}));
+ lastTeam=new Set(assignments.filter(a=>a.kind==="holiday_duty").map(a=>a.teacher));
  return {status:"FEASIBLE",assignments,weekly_off};
 };
 try{
