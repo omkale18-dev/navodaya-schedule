@@ -129,6 +129,23 @@ def build(snapshot):
     teacher_duties = defaultdict(list)
     teacher_dates = defaultdict(list)
     supervised_cover = {}
+    # A teacher can earn an off only if a holiday role is actually available.
+    # This is a necessary condition, not a heuristic restriction.
+    possible_off = set()
+    if snapshot.get('planning_mode') == 'operations' and policy.get('allow_off_supervision'):
+        for duty in activities.values():
+            if duty['kind'] != 'holiday_duty':
+                continue
+            ids = duty.get('eligible_teachers', duty.get('grade_pool', list(active)))
+            for tid in set(ids) & active:
+                t = teachers[tid]
+                if 'holiday_duty' not in t.get('roles', []) or (duty.get('gender') and duty['gender'] != t.get('gender')):
+                    continue
+                for d in duty.get('dates', lesson_dates):
+                    if d not in calendar or not calendar[d].get('holiday_duty') or d in t.get('unavailable_dates', []):
+                        continue
+                    monday = parsed_dates[d] + timedelta(days=7-parsed_dates[d].weekday())
+                    possible_off.update((tid, off) for off in lesson_dates if monday <= parsed_dates[off] < monday+timedelta(days=7) and off not in t.get('unavailable_dates', []))
 
     def add_candidate(a, tid, d, start, end, block=(), supervision=False):
         aid, kind = a["id"], a["kind"]
@@ -266,7 +283,7 @@ def build(snapshot):
                         and policy.get("allow_off_supervision") is True
                         and policy.get("educational_quality")
                         and kind in {"class", "remedial"} and mode == "teach"
-                        and a.get("preferred_teacher") and not a.get("practical") and not a.get("room")):
+                        and (a.get("preferred_teacher"), d) in possible_off and not a.get("practical") and not a.get("room")):
                     for tid in sorted(active - set(eligible) - {a["preferred_teacher"]}):
                         t = teachers[tid]
                         if ("remedial" in t.get("roles", []) and d not in t.get("unavailable_dates", [])
@@ -579,6 +596,10 @@ def solve_built(snapshot, model, candidates, seconds):
     is only a search guide: never return it as a complete schedule. A failed
     restricted search falls back to the unrestricted original integer model.
     """
+    if snapshot.get("planning_mode") == "operations":
+        # Keep optimizing the original objective briefly after the first verified
+        # incumbent; do not spend the full budget proving a global optimum.
+        return model.solve(seconds, improvement_seconds=12 if snapshot.get('policy', {}).get('allow_off_supervision') else 6)
     if (snapshot.get("planning_mode")!="routine" or not snapshot.get("policy",{}).get("educational_quality")
         or seconds<20 or not any(a["kind"]!="class" for a in snapshot["activities"])):
         return model.solve(seconds)
