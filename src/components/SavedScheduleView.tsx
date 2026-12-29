@@ -25,7 +25,7 @@ export function SavedScheduleView({ mode, initialVersion }: { mode:"timetable"|"
   const draft=useQuery({queryKey:["schedule-version",id],queryFn:()=>readScheduleVersion(id),enabled:admin&&drafts.some(d=>d.id===id)});
   const record=id===v?.id?v:id===v?.routine?.id?v.routine:draft.data?.id===id?draft.data:undefined;
   const status: string=record&&"status" in record&&typeof record.status==="string"?record.status:"published";
-  return <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-4">
+  return <div className="p-2 sm:p-4 lg:p-6 max-w-7xl mx-auto space-y-4">
     <header><h1 className="text-3xl font-semibold">{mode==="timetable"?"Timetable":"Workload & reports"}</h1>
       <p className="text-muted-foreground">{mode==="timetable"?"Class, teacher and day-wise schedules.":"View teacher workload and download reports."}</p></header>
     {year&&published.isPending&&<p>Loading schedules…</p>}
