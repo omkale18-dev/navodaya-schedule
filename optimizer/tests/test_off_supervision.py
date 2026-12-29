@@ -78,5 +78,20 @@ class WeeklyOffCoverTests(unittest.TestCase):
         mods=[a for a in out["assignments"] if a["kind"]=="mod"]
         self.assertEqual(len(mods),6)
         self.assertEqual(len({a["teacher"] for a in mods}),6)
-        plan["teachers"].pop()
+        # Two teachers have not served in this round at the start of next week.
+        plan["teachers"].extend([{"id":"t6","subjects":["math"],"roles":["mod"]},
+                                 {"id":"t7","subjects":["math"],"roles":["mod"]}])
+        for t in plan["teachers"][:6]:
+            t["duty_history"]={"mod":1}
+        out=solve(plan,seconds=10)
+        self.assertIn(out["status"],("FEASIBLE","OPTIMAL"))
+        mods=sorted((a for a in out["assignments"] if a["kind"]=="mod"),key=lambda a:a["date"])
+        self.assertEqual({a["teacher"] for a in mods[:2]},{"t6","t7"})
+        counts={t["id"]:t.get("duty_history",{}).get("mod",0) for t in plan["teachers"]}
+        for a in mods:
+            self.assertEqual(counts[a["teacher"]],min(counts.values()))
+            counts[a["teacher"]]+=1
+        # Never repeat a served teacher merely because the remaining staff are absent.
+        for t in plan["teachers"][6:]:
+            t["unavailable_dates"]=dates
         self.assertEqual(solve(plan,seconds=10)["status"],"INFEASIBLE")
