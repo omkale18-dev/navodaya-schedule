@@ -67,9 +67,9 @@ const emptyClass: Partial<ClassRow> = {
 };
 
 const groupColor: Record<string, string> = {
-  Junior: "bg-blue-100 text-blue-900 dark:bg-blue-950/40 dark:text-blue-200",
-  Middle: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200",
-  Senior: "bg-purple-100 text-purple-900 dark:bg-purple-950/40 dark:text-purple-200",
+  Junior: "bg-[#e0e9f2] text-[#34495b] dark:bg-blue-950/40 dark:text-blue-200",
+  Middle: "bg-[#e0eadc] text-[#344e38] dark:bg-emerald-950/40 dark:text-emerald-200",
+  Senior: "bg-[#eae1ee] text-[#58435e] dark:bg-purple-950/40 dark:text-purple-200",
 };
 
 function ClassesPage() {
@@ -189,8 +189,8 @@ function ClassesPage() {
   });
 
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-8">
-      <header className="flex items-center justify-between gap-4">
+    <div className="p-2 sm:p-4 lg:p-6 max-w-7xl mx-auto space-y-8">
+      <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Classes</h1>
           <p className="text-muted-foreground mt-1">{classes.length} classes across 3 groups</p>
@@ -249,7 +249,7 @@ function ClassesPage() {
                     <div className="flex justify-end gap-1">
                       <Button size="sm" variant="outline" onClick={() => setSelectedClassId(c.id)}>
                         <BookOpen className="h-3.5 w-3.5 mr-1" />
-                        Map
+                        Subjects
                       </Button>
                       <Button
                         size="icon"
@@ -287,7 +287,7 @@ function ClassesPage() {
       <Card className="p-5 space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h2 className="text-xl font-semibold">Class Subject Period Mapping</h2>
+            <h2 className="text-xl font-semibold">Subject allocation</h2>
             <p className="text-sm text-muted-foreground">
               Assign teachers and weekly periods.
             </p>
