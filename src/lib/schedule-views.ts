@@ -183,3 +183,16 @@ export function coverRows(r:SolveResult){
     return {assignment:a,original,replacement:a.teacher,reason:off?"Compensatory weekly off":"Other dated cover",dutyDate:off?.duty_date};
   }).sort((a,b)=>a.assignment.date.localeCompare(b.assignment.date)||a.assignment.start-b.assignment.start||a.original.localeCompare(b.original));
 }
+
+/** Preserve the actual duty entitlement and its configured house/class assignment. */
+export function weeklyOffRows(r:SolveResult){
+  return [...r.weekly_off].sort((a,b)=>a.date.localeCompare(b.date)||teacherName(r,a.teacher).localeCompare(teacherName(r,b.teacher))).map(off=>{
+    const duties=r.assignments.filter(a=>a.kind==="holiday_duty"&&a.teacher===off.teacher&&a.date===off.duty_date);
+    const groups=unique(duties.flatMap(a=>a.groups));
+    const covers=coverRows(r).filter(c=>c.original===off.teacher&&c.assignment.date===off.date);
+    return {off,house:duties.map(a=>assignmentLabel(r,a)).join(", "),supervision:groups.length?groupDescription(r,groups):"Not specified",dutyTime:unique(duties.map(timeLabel)).join(", "),covered:covers.length};
+  });
+}
+export function dutyMonthLabel(r:SolveResult,d:string){
+  return r.operations_month&&!d.startsWith(r.operations_month)?"Boundary week":"";
+}
