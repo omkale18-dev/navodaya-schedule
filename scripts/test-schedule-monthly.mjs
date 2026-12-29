@@ -5,13 +5,27 @@ import {join} from "node:path";
 import {spawnSync} from "node:child_process";
 import {buildOperationsMonth, monthWeeks, recount} from "../src/lib/monthly-operations.ts";
 import {makeRoutine} from "../src/lib/recurring-schedule.ts";
-import {validatePlan} from "../src/lib/schedule-plan.ts";
+import {validatePlan,isModEligible} from "../src/lib/schedule-plan.ts";
 import {buildGrid,sessionGrid,workloadRows,reportingWeeks} from "../src/lib/schedule-views.ts";
 const subjects=["Mathematics","English","Computer","Art"].map((name,i)=>({id:"s"+i,name}));
 const teachers=Array.from({length:12},(_,i)=>({id:"teacher"+i,code:"T"+i,full_name:"Sample teacher "+i,subject:subjects.map(x=>x.name).join("; "),is_active:true,max_main_periods:36,max_remedial:5,max_evening:4}));
 const master={teachers,subjects,classes:[{id:"c1",name:"VI-A",group_type:"Junior",display_order:1}],mappings:subjects.map((s,i)=>({id:"m"+i,class_id:"c1",subject_id:s.id,teacher_id:teachers[i].id,periods_per_week:12}))};
 const {plan}=makeRoutine(master,"2026-12-28");
 for(const [i,t] of plan.teachers.entries()){t.gender=i%2?"female":"male";t.roles=["remedial","evening","mod","holiday_duty"];}
+// Even an older saved routine with MOD selected must exclude leadership.
+const baseTeacher=teachers[0];
+for(const designation of ["PRINCIPAL","Vice Principal","Vice-Principal","VP"]){
+ assert.equal(isModEligible({...baseTeacher,designation}),false);
+}
+assert.equal(isModEligible({...baseTeacher,category:"Admin"}),false);
+assert.equal(isModEligible({...baseTeacher,code:"VP"}),false);
+assert.equal(isModEligible({...baseTeacher,is_active:false}),false);
+for(const category of ["PGT","TGT","Special"])assert.equal(isModEligible({...baseTeacher,category}),true);
+const leadershipMaster={...master,teachers:teachers.map((t,i)=>i===0?{...t,designation:"Principal",category:"Admin"}:i===1?{...t,designation:"Vice Principal",category:"Admin"}:t)};
+const leadershipPlan=validatePlan(plan,leadershipMaster);
+assert.equal(leadershipPlan.teachers[0].roles.includes("mod"),false);
+assert.equal(leadershipPlan.teachers[1].roles.includes("mod"),false);
+assert.equal(leadershipPlan.teachers[2].roles.includes("mod"),true);
 const routine=validatePlan(plan,master);
 const actual=process.argv[2]?JSON.parse(readFileSync(process.argv[2],"utf8")):null;
 // Local deterministic fixture tests orchestration only, NOT constraint feasibility.
