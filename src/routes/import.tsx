@@ -1,3 +1,4 @@
+import { SchoolDataManagement } from "@/components/SchoolDataManagement";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -335,6 +336,7 @@ export function ImportPage() {
           </Card>
         </>
       )}
+      <SchoolDataManagement />
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
