@@ -4,6 +4,11 @@ on:
     paths:
       - 'optimizer/**'
       - 'src/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'public/**'
+      - 'vite.config.ts'
+      - 'wrangler.jsonc'
       - 'scripts/test-schedule-*'
       - 'supabase/migrations/**'
       - '.github/workflows/optimizer-tests.yml'
@@ -12,6 +17,11 @@ on:
     paths:
       - 'optimizer/**'
       - 'src/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'public/**'
+      - 'vite.config.ts'
+      - 'wrangler.jsonc'
       - 'scripts/test-schedule-*'
       - 'supabase/migrations/**'
       - '.github/workflows/optimizer-tests.yml'
