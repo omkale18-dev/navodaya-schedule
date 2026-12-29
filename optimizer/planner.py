@@ -160,6 +160,13 @@ def build(snapshot):
             qualifications=[subjects[s] for s in teachers[tid].get("subjects",[]) if s in subjects]
             if qualifications and all(s.get("demanding",demanding(s["name"])) for s in qualifications):
                 cost += 4  # prefer available non-demanding specialists for study supervision
+        if snapshot.get("planning_mode") == "operations" and kind in {"holiday_duty", "mod"}:
+            history = integer(teachers[tid].get("duty_history", {}).get(kind, 0), "duty history")
+            # Individual marginal fairness, not just maximum load. A repeated
+            # holiday team must not win merely by saving a handful of covers.
+            cost += history * (200000 if kind == "holiday_duty" else 2000)
+            if kind == "holiday_duty" and teachers[tid].get("duty_history", {}).get("holiday_recent", 0):
+                cost += 500000
         if supervision:
             cost += 100000000 * max(1, len(block))  # minimize missed specialist teaching first
         i = model.var(f"{aid}/{tid}/{d}/{start}", cost=cost)
@@ -582,6 +589,11 @@ def result(snapshot, values, model, candidates, offs, status):
     output = {"status": status, "assignments": sorted(assignments, key=lambda a: (a["date"], a["start"], a["activity"])),
             "weekly_off": sorted(weekly_off, key=lambda a: (a["date"], a["teacher"])),
             "workload": {tid: dict(counts) for tid, counts in workload.items()}}
+    if snapshot.get("planning_mode") == "operations":
+        recent = {t["id"] for t in snapshot["teachers"] if t.get("duty_history", {}).get("holiday_recent", 0)}
+        repeats = sum(a["kind"] == "holiday_duty" and a["teacher"] in recent for a in assignments)
+        if repeats:
+            output["diagnostics"] = [f"{repeats} holiday-duty assignment(s) repeat the previous team; review rotation and coverage."]
     quality = audit_quality(snapshot, assignments)
     if quality is not None:
         output["quality"] = quality
@@ -599,6 +611,17 @@ def solve_built(snapshot, model, candidates, seconds):
     if snapshot.get("planning_mode") == "operations":
         # Keep optimizing the original objective briefly after the first verified
         # incumbent; do not spend the full budget proving a global optimum.
+        activities = {a["id"]: a for a in snapshot["activities"]}
+        recent = {t["id"] for t in snapshot["teachers"] if t.get("duty_history", {}).get("holiday_recent", 0)}
+        fixed = {i: 0 for c, i in candidates.items() if c.teacher in recent and activities[c.activity]["kind"] == "holiday_duty"}
+        # Try a non-repeating team first, but never make a feasible school
+        # schedule impossible just because some staff cannot be covered.
+        if fixed and seconds >= 10:
+            started = monotonic()
+            status, values = model.solve(min(15, seconds * .4), fixed=fixed, improvement_seconds=4)
+            if values is not None:
+                return "FEASIBLE", values
+            seconds = max(1, seconds - (monotonic() - started))
         return model.solve(seconds, improvement_seconds=12 if snapshot.get('policy', {}).get('allow_off_supervision') else 6)
     if (snapshot.get("planning_mode")!="routine" or not snapshot.get("policy",{}).get("educational_quality")
         or seconds<20 or not any(a["kind"]!="class" for a in snapshot["activities"])):
