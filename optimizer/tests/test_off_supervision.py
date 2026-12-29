@@ -65,3 +65,18 @@ class WeeklyOffCoverTests(unittest.TestCase):
         plan["activities"]=plan["activities"][:1]
         plan["teachers"][0]["unavailable_dates"]=["2027-04-05"]
         self.assertEqual(solve(plan,seconds=5)["status"],"INFEASIBLE")
+
+    def test_mod_rotates_within_week(self):
+        plan=self.snapshot()
+        dates=[f"2027-04-{day:02d}" for day in range(5,11)]
+        plan["calendar"]=[{"id":d,"teaching":True,"require_mod":True} for d in dates]
+        plan["teachers"]=[{"id":f"t{i}","subjects":["math"],"roles":["mod"]} for i in range(6)]
+        plan["activities"]=[{"id":f"mod-{d}","kind":"mod","dates":[d],
+                             "min_count":1,"max_count":1} for d in dates]
+        out=solve(plan,seconds=10)
+        self.assertIn(out["status"],("FEASIBLE","OPTIMAL"))
+        mods=[a for a in out["assignments"] if a["kind"]=="mod"]
+        self.assertEqual(len(mods),6)
+        self.assertEqual(len({a["teacher"] for a in mods}),6)
+        plan["teachers"].pop()
+        self.assertEqual(solve(plan,seconds=10)["status"],"INFEASIBLE")
