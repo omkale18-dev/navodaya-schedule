@@ -26,7 +26,7 @@ language plpgsql security definer set search_path = '' as $$
 begin
  if public.school_role() is distinct from 'admin' then raise exception 'Administrator access required'; end if;
  if p_scope is null or p_scope not in ('schedules','school') or p_confirmation is distinct from
-   case p_scope when 'schedules' then 'CLEAR SCHEDULES' else 'RESET SCHOOL' end then raise exception 'Invalid reset confirmation'; end if;
+   (case p_scope when 'schedules' then 'CLEAR SCHEDULES' else 'RESET SCHOOL' end) then raise exception 'Invalid reset confirmation'; end if;
  -- Serialize against publication, generation and imports before comparing the downloaded snapshot.
  lock table public.academic_years in access exclusive mode;
  lock table public.teachers,public.classes,public.subjects,public.class_subjects,public.schedule_versions,public.timetable_slots,public.workload_tracker in access exclusive mode;
