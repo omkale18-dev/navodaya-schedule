@@ -1,3 +1,4 @@
+import { friendlyError } from "@/lib/friendly-error";
 import {useState} from "react";
 import {useQueryClient} from "@tanstack/react-query";
 import {supabase} from "@/integrations/supabase/client";
@@ -19,7 +20,7 @@ export function SchoolDataManagement(){
    const {data,error}=await supabase.rpc("export_school_backup");if(error||!data)throw Error(error?.message??"Backup unavailable");
    downloadBlob(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}),"Campusora-school-backup-"+new Date().toISOString().replace(/[:.]/g,"-")+".json");
    setBackup(data);toast.success("Backup downloaded. Keep it private.");
-  }catch(e){toast.error(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
+  }catch(e){toast.error(friendlyError(e));}finally{setBusy(false);}
  }
  async function reset(){
   if(!backup||confirmation!==phrase||busy)return;
@@ -28,7 +29,7 @@ export function SchoolDataManagement(){
   try{
    const {error}=await supabase.rpc("reset_school_data",{p_scope:scope,p_confirmation:confirmation,p_backup:backup});if(error)throw Error(error.message);
    setBackup(null);setConfirmation("");await qc.invalidateQueries();toast.success("Data deleted. Login accounts kept.");window.location.reload();
-  }catch(e){setBackup(null);setConfirmation("");toast.error(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
+  }catch(e){setBackup(null);setConfirmation("");toast.error(friendlyError(e));}finally{setBusy(false);}
  }
  return <Card className="p-5 space-y-4"><h2 className="text-xl font-semibold">School data management</h2><p className="text-sm text-muted-foreground">Download a copy of school data and timetables. Login accounts are not included. Keep it private. Keep a separate database backup; restore is not available here.</p>
  <Button variant="outline" disabled={busy} onClick={exportBackup}>Download school backup</Button>
