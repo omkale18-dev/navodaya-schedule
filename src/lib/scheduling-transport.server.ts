@@ -20,10 +20,15 @@ export async function requestSolve(plan: Plan): Promise<SolveResult> {
   // The school-wide recurring pattern is the expensive solve. Dated
   // operations keep their fixed lesson placements and shorter search budget.
   const routine = plan.planning_mode === "routine";
-  const seconds = routine ? 180 : 45;
-  const timeoutMs = routine ? 210_000 : 55_000;
-  const response = await fetch(url.toString(), {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+  const operations = plan.planning_mode === "operations";
+  const seconds = routine ? 180 : operations ? 120 : 45;
+  const timeoutMs = routine ? 270_000 : operations ? 210_000 : 90_000;
+  const signal=AbortSignal.timeout(timeoutMs);
+  let response: Response;
+  let raw: string;
+  try {
+  response = await fetch(url.toString(), {
+    method: "POST", redirect: "error", signal,
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ snapshot, seconds }),
   });
@@ -34,7 +39,12 @@ export async function requestSolve(plan: Plan): Promise<SolveResult> {
     }
     throw new Error("Scheduling service is unavailable. Existing timetable unchanged.");
   }
-  const raw = await response.text();
+  raw = await response.text();
+  } catch (error) {
+    if(signal.aborted || (error instanceof Error && ["TimeoutError","AbortError"].includes(error.name)))throw Error("Optimizer request exceeded its time limit ("+Math.round(timeoutMs/1000)+" seconds). No verified result was received.");
+    if(error instanceof TypeError)throw Error("Could not connect to the optimizer. Check that the Python service is running and the configured URL is correct.");
+    throw error;
+  }
   if (raw.length > 5_000_000) throw new Error("Oversized scheduling response.");
   const result = JSON.parse(raw) as SolveResult;
   if (!result || typeof result.status !== "string" || !Array.isArray(result.assignments) ||
