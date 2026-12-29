@@ -39,6 +39,23 @@ class WeeklyOffCoverTests(unittest.TestCase):
         self.assertEqual(out["weekly_off"][0]["teacher"],"specialist")
         verify_output(plan,out)
 
+    def test_rotation_prefers_unused_eligible_teacher(self):
+        plan=self.snapshot(True)
+        plan["activities"]=plan["activities"][1:]
+        plan["activities"][0]["eligible_teachers"]=["specialist","supervisor"]
+        plan["teachers"][0]["duty_history"]={"holiday_duty":3,"holiday_recent":1}
+        plan["teachers"][1]["roles"].append("holiday_duty")
+        out=solve(plan,seconds=10)
+        self.assertIn(out["status"],("FEASIBLE","OPTIMAL"))
+        self.assertEqual(out["assignments"][0]["teacher"],"supervisor")
+
+    def test_rotation_can_repeat_when_only_eligible_teacher(self):
+        plan=self.snapshot(True)
+        plan["teachers"][0]["duty_history"]={"holiday_duty":3,"holiday_recent":1}
+        out=solve(plan,seconds=10)
+        self.assertIn(out["status"],("FEASIBLE","OPTIMAL"))
+        self.assertTrue(any("repeat" in d for d in out["diagnostics"]))
+
     def test_practical_never_supervised(self):
         self.assertEqual(solve(self.snapshot(True,True),seconds=5)["status"],"INFEASIBLE")
 
