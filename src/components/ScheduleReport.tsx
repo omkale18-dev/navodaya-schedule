@@ -21,22 +21,24 @@ function AssignmentDetails({ result, onLock, onLockOff }: ReportProps) {
   const [teacher, setTeacher] = useState("");
   const [date, setDate] = useState("");
   const [group, setGroup] = useState("");
+  const dated=result.schedule_kind==="operations";
+  const rows=dated?result.assignments.filter(a=>a.kind==="mod"||a.kind==="holiday_duty"||!!a.replaced_teacher):result.assignments;
   const labels = result.teacher_labels ?? {};
   const groups = result.group_labels ?? {};
-  const allDays = [...new Set([...result.assignments.map(a => a.date), ...result.weekly_off.map(o => o.date)])].sort();
-  const filtered = useMemo(() => orderedAssignments(result,result.assignments.filter(a =>
+  const allDays = [...new Set([...rows.map(a => a.date), ...result.weekly_off.map(o => o.date)])].sort();
+  const filtered = useMemo(() => orderedAssignments(result,rows.filter(a =>
     (kind === "all" || a.kind === kind) && (!teacher || a.teacher === teacher) &&
-    (!date || a.date === date) && (!group || a.groups.includes(group)))), [result, kind, teacher, date, group]);
+    (!date || a.date === date) && (!group || a.groups.includes(group)))), [result, rows, kind, teacher, date, group]);
   const off = result.weekly_off.filter(a => !group && (!teacher || a.teacher === teacher) && (!date || a.date === date));
   const [limit, setLimit] = useState(100);
   const selectClass = "h-9 rounded-md border border-input bg-background px-2 text-sm max-w-full";
 
   return <div className="space-y-4">
     <div className="flex flex-wrap gap-2">
-      {kinds.map(k => <Button key={k} size="sm" variant={kind === k ? "default" : "outline"} onClick={() => { setKind(k); setLimit(100); }}>{label(k)}</Button>)}
+      {kinds.filter(k=>result.schedule_kind!=="routine"||!["mod","holiday_duty","weekly_off"].includes(k)).map(k => <Button key={k} size="sm" variant={kind === k ? "default" : "outline"} onClick={() => { setKind(k); setLimit(100); }}>{label(k)}</Button>)}
     </div>
     <div className="flex flex-wrap gap-3">
-      <label className="text-xs space-y-1">Date
+      <label className="text-xs space-y-1">{result.schedule_kind==="routine"?"Day":"Date"}
         <select className={selectClass + " block"} value={date} onChange={e => setDate(e.target.value)}>
           <option value="">All days</option>{allDays.map(d => <option key={d} value={d}>{scheduleDayLabel(result,d)}</option>)}
         </select>
@@ -54,7 +56,7 @@ function AssignmentDetails({ result, onLock, onLockOff }: ReportProps) {
     </div>
     {kind !== "weekly_off" && <Card className="overflow-x-auto p-0">
       <table className="w-full text-sm text-left">
-        <thead className="bg-muted text-xs"><tr>{["Date","Time","Activity","Class / group","Subject","Teacher", ...(onLock ? ["Edit"] : [])].map(h => <th key={h} className="p-3">{h}</th>)}</tr></thead>
+        <thead className="bg-muted text-xs"><tr>{[result.schedule_kind==="routine"?"Day":"Date","Time","Activity","Class / group","Subject","Teacher", ...(onLock ? ["Edit"] : [])].map(h => <th key={h} className="p-3">{h}</th>)}</tr></thead>
         <tbody>
           {filtered.slice(0, limit).map((a, i) => <tr key={a.activity+":"+a.date+":"+a.start+":"+a.teacher+":"+i} className="border-t">
             <td className="p-3 whitespace-nowrap">{scheduleDayLabel(result,a.date)}</td>
@@ -70,7 +72,7 @@ function AssignmentDetails({ result, onLock, onLockOff }: ReportProps) {
       </table>
       {filtered.length > limit && <div className="p-3"><Button variant="outline" onClick={() => setLimit(n => n+100)}>Show more ({filtered.length-limit})</Button></div>}
     </Card>}
-    {(kind === "weekly_off" || kind === "all") && <Card className="overflow-x-auto p-4">
+    {result.schedule_kind!=="routine"&&(kind === "weekly_off" || kind === "all") && <Card className="overflow-x-auto p-4">
       <h3 className="font-semibold mb-2">Compensatory weekly off</h3>
       <table className="w-full text-sm text-left"><thead><tr>{["Teacher","Holiday duty date","Weekly off",...(onLockOff?["Edit"]:[])].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
         <tbody>{off.map((a,i) => <tr key={i} className="border-t"><td className="p-2">{labels[a.teacher] ?? a.teacher}</td><td className="p-2">{a.duty_date}</td><td className="p-2">{a.date}</td>{onLockOff&&<td className="p-2"><Button size="sm" variant="outline" onClick={()=>onLockOff(a)}>Lock off</Button></td>}</tr>)}
@@ -110,10 +112,10 @@ export function ScheduleDownload({ result, start, end, status, yearLabel }: { re
       const {buildScheduleWorkbook}=await import("@/lib/schedule-export");
       const workbook=buildScheduleWorkbook(result,{start,end,status,yearLabel,recurring:result.schedule_kind==="routine"});
       const bytes=await workbook.xlsx.writeBuffer();
-      downloadBlob(new Blob([new Uint8Array(bytes)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),result.schedule_kind==="routine"?`JNV-regular-timetable-${status}.xlsx`:`JNV-${status}-${start}-${end}.xlsx`);
+      downloadBlob(new Blob([new Uint8Array(bytes)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),result.schedule_kind==="routine"?`JNV-regular-timetable-${status}.xlsx`:result.schedule_kind==="operations"?`JNV-duties-${status}-${result.operations_month??start}.xlsx`:`JNV-${status}-${start}-${end}.xlsx`);
       toast.success("Workbook downloaded");
     }catch(e){toast.error(e instanceof Error?e.message:"Export failed");}
     finally{setBusy(false);}
   }
-  return <Button disabled={busy} onClick={download}><Download className="h-4 w-4 mr-1"/>{busy?"Preparing workbook…":"Download Excel"}</Button>;
+  return <Button disabled={busy} onClick={download}><Download className="h-4 w-4 mr-1"/>{busy?"Preparing workbook…":result.schedule_kind==="operations"?"Download duty Excel":result.schedule_kind==="routine"?"Download regular Excel":"Download Excel"}</Button>;
 }
