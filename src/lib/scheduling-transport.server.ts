@@ -2,7 +2,7 @@ import type { Plan, SolveResult } from "./schedule-plan";
 
 // Only trusted server-side environment supplies this URL/token. No browser
 // code has access, and the optimizer has no Supabase credentials.
-export async function requestSolve(plan: Plan): Promise<SolveResult> {
+export async function requestSolve(plan: Plan, options?: { strictProbe?: boolean }): Promise<SolveResult> {
   const endpoint = process.env.SCHEDULER_URL;
   const token = process.env.SCHEDULER_TOKEN;
   if (!endpoint || !token || token.length < 32)
@@ -21,8 +21,8 @@ export async function requestSolve(plan: Plan): Promise<SolveResult> {
   // operations keep their fixed lesson placements and shorter search budget.
   const routine = plan.planning_mode === "routine";
   const operations = plan.planning_mode === "operations";
-  const seconds = routine ? 180 : operations ? 120 : 45;
-  const timeoutMs = routine ? 270_000 : operations ? 210_000 : 90_000;
+  const seconds = routine ? 180 : operations ? (options?.strictProbe ? 25 : 120) : 45;
+  const timeoutMs = routine ? 270_000 : operations ? (options?.strictProbe ? 115_000 : 210_000) : 90_000;
   const signal=AbortSignal.timeout(timeoutMs);
   let response: Response;
   let raw: string;
