@@ -1,7 +1,7 @@
 // Shared, dependency-free planning contract. The live master data is authoritative;
 // the template is a proposal which an administrator must review before solving.
 export type Master = {
-  teachers: { id: string; code: string; full_name: string; subject: string; is_active: boolean; designation?: string; serial_no?:number|null;
+  teachers: { id: string; code: string; full_name: string; subject: string; is_active: boolean; designation?: string; category?: string; serial_no?:number|null;
     max_main_periods: number; max_remedial: number; max_evening: number }[];
   classes: { id: string; name: string; group_type: string; display_order: number }[];
   subjects: { id: string; name: string; is_parallel?: boolean }[];
@@ -12,7 +12,7 @@ export type Master = {
 export type MasterSnapshot = { data: Master; revision: string; published_id: string | null };
 export type Kind = "class" | "remedial" | "evening" | "mod" | "holiday_duty";
 export type PlanTeacher = { id: string; subjects: string[]; roles: Kind[]; active: boolean;
-  gender?: "male" | "female"; max_main_weekly?: number; max_remedial_weekly?: number;
+  mod_rank?: number; gender?: "male" | "female"; max_main_weekly?: number; max_remedial_weekly?: number;
   max_evening_weekly?: number; unavailable_dates?: string[]; duty_history?: Record<string, number>;
   teaching_levels?: string[]; grade_exceptions?: string[] };
 export type Group = { id: string; class_id: string; band: string; gender?: "male" | "female" | "mixed"; label?: string; level?: string; facets?: Record<string,string> };
@@ -322,6 +322,11 @@ export function validatePlan(raw: unknown, master: Master): Plan {
     const live = liveTeachers.get(t.id);
     must(live, "Unknown or removed teacher: " + t.id);
     t.active = live!.is_active && t.active !== false;
+    // Derive MOD precedence from authoritative school records, not client input.
+    const category = (live!.category ?? "").trim().toUpperCase();
+    const designation = (live!.designation ?? "").trim().toUpperCase();
+    t.mod_rank = category === "PGT" || (!category && /^PGT\b/.test(designation)) ? 0 :
+      category === "TGT" || (!category && /^TGT\b/.test(designation)) ? 1 : 2;
     must(Array.isArray(t.subjects) && t.subjects.every(s => subjectIds.has(s)), "Invalid teacher subject list");
     must(Array.isArray(t.roles) && t.roles.every(k => kinds.has(k)), "Invalid teacher role list");
     must(t.unavailable_dates === undefined || (Array.isArray(t.unavailable_dates) && t.unavailable_dates.every(d=>dates.has(d))), "Invalid unavailable dates");
