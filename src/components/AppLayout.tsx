@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 import {
   LayoutDashboard,
@@ -17,7 +18,8 @@ import {
   LogOut,
   Menu,
   X,
-  School,
+  CalendarDays,
+  ChevronDown,
   CircleUserRound,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -65,11 +67,29 @@ export function AppLayout() {
       <a href="#school-content" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-card focus:p-3">Skip to content</a>
       <header className="school-topbar mx-auto mb-4 flex max-w-[112rem] items-center justify-between gap-3 px-1 py-1">
         <Link to="/" className="flex items-center gap-3 min-w-0">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground"><School className="size-6" aria-hidden="true"/></span>
-          <span className="min-w-0"><span className="block text-lg font-semibold leading-tight">JNV Satara</span><span className="block text-xs text-muted-foreground">Timetable management · PM Shri School</span></span>
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground"><CalendarDays className="size-6" aria-hidden="true"/></span>
+          <span className="min-w-0"><span className="block text-[1.17rem] font-semibold leading-tight">PM SHRI SCHOOL JNV SATARA</span><span className="block text-xs text-muted-foreground">Timetable management</span></span>
         </Link>
         <div className="flex items-center gap-2">
-          <div className="hidden sm:flex items-center gap-2 text-sm"><CircleUserRound className="size-5 text-primary"/><span className="capitalize">{access?.role}</span></div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className="shrink-0 gap-2" aria-label="Account menu">
+                <CircleUserRound className="size-5 text-primary" aria-hidden="true"/>
+                <span className="hidden sm:inline capitalize">{access?.role ?? "Account"}</span>
+                <ChevronDown className="size-4 text-muted-foreground" aria-hidden="true"/>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" sideOffset={8} className="w-64 max-w-[calc(100vw_-_2rem)]">
+              <DropdownMenuLabel className="space-y-1">
+                <span className="block capitalize">{access?.role ?? "Account"}</span>
+                <span className="block break-all text-xs font-normal text-muted-foreground">{access?.email}</span>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator/>
+              <DropdownMenuItem className="cursor-pointer gap-2" onSelect={()=>{void signOut();}}>
+                <LogOut className="size-4" aria-hidden="true"/>Sign out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button variant="outline" size="sm" className="md:hidden" onClick={()=>setMenuOpen(v=>!v)} aria-label={menuOpen?"Close navigation":"Open navigation"} aria-expanded={menuOpen} aria-controls="school-navigation">{menuOpen?<X/>:<Menu/>} Menu</Button>
         </div>
       </header>
@@ -83,11 +103,6 @@ export function AppLayout() {
               </Link>;
             })}
           </nav>
-          <div className="mt-5 border-t border-sidebar-border px-2 pt-4 text-xs text-muted-foreground">
-            <p className="mb-1 break-all">{access?.email}</p>
-            <p className="mb-3 capitalize">{access?.role}</p>
-            <Button variant="outline" size="sm" className="w-full justify-start" onClick={signOut}><LogOut className="size-4"/>Sign out</Button>
-          </div>
         </aside>
         <main id="school-content" className="school-main min-w-0 flex-1">
           <Outlet />
