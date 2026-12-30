@@ -9,7 +9,7 @@ import {
   type DirectoryDraft,
   readHistoricalImport, saveHistoricalImport,
 } from "@/lib/excel-import";
-import { readStandardImport, standardWorkbook, type StandardDraft } from "@/lib/standard-import";
+import type { StandardDraft } from "@/lib/standard-import";
 import { saveStandardImport } from "@/lib/excel-import";
 import { downloadBlob } from "@/lib/exporter";
 import { historicalErrors, type HistoricalDraft } from "@/lib/historical-import";
@@ -66,6 +66,7 @@ export function ImportPage() {
     if (nextFiles.length === 0) return;
     setParsing(true);
     try {
+      const { readStandardImport } = await import("@/lib/standard-import");
       const canonical=await readStandardImport(nextFiles);
       if(canonical){setStandard(canonical);setUseRoster(false);}
       else {const curriculum = await readHistoricalImport(nextFiles);
@@ -134,7 +135,7 @@ export function ImportPage() {
         </AlertDescription>
       </Alert>
 
-      <Card className="p-5 space-y-3"><h2 className="text-xl font-semibold">Standard school setup</h2><p className="text-sm text-muted-foreground">Download the Excel template and fill in your school details.</p><div className="flex flex-wrap gap-2">{[false,true].map(sample=><Button key={String(sample)} variant="outline" onClick={async()=>{try{const bytes=await standardWorkbook(sample).xlsx.writeBuffer();downloadBlob(new Blob([new Uint8Array(bytes)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),sample?"Campusora-sample.xlsx":"Campusora-blank.xlsx");}catch(e){toast.error(friendlyError(e));}}}>{sample?"Sample template":"Blank template"}</Button>)}</div></Card>
+      <Card className="p-5 space-y-3"><h2 className="text-xl font-semibold">Standard school setup</h2><p className="text-sm text-muted-foreground">Download the Excel template and fill in your school details.</p><div className="flex flex-wrap gap-2">{[false,true].map(sample=><Button key={String(sample)} variant="outline" onClick={async()=>{try{const { standardWorkbook } = await import("@/lib/standard-import");const bytes=await standardWorkbook(sample).xlsx.writeBuffer();downloadBlob(new Blob([new Uint8Array(bytes)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),sample?"Campusora-sample.xlsx":"Campusora-blank.xlsx");}catch(e){toast.error(friendlyError(e));}}}>{sample?"Sample template":"Blank template"}</Button>)}</div></Card>
       <Card className="p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1">
