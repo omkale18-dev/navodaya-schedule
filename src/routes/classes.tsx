@@ -42,6 +42,7 @@ type ClassRow = {
   group_type: "Junior" | "Middle" | "Senior";
   stream: string;
   class_teacher_id: string | null;
+  associate_teacher_id: string | null;
   display_order: number;
 };
 
@@ -61,18 +62,20 @@ const emptyClass: Partial<ClassRow> = {
   group_type: "Junior",
   stream: "General",
   class_teacher_id: null,
+  associate_teacher_id: null,
   display_order: 0,
 };
 
 const groupColor: Record<string, string> = {
-  Junior: "bg-blue-100 text-blue-900 dark:bg-blue-950/40 dark:text-blue-200",
-  Middle: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200",
-  Senior: "bg-purple-100 text-purple-900 dark:bg-purple-950/40 dark:text-purple-200",
+  Junior: "bg-[#e0e9f2] text-[#34495b] dark:bg-blue-950/40 dark:text-blue-200",
+  Middle: "bg-[#e0eadc] text-[#344e38] dark:bg-emerald-950/40 dark:text-emerald-200",
+  Senior: "bg-[#eae1ee] text-[#58435e] dark:bg-purple-950/40 dark:text-purple-200",
 };
 
 function ClassesPage() {
   const { data: classes } = useSuspenseQuery(classesQuery);
   const { data: teachers } = useSuspenseQuery(teachersQuery);
+  const activeTeachers=teachers.filter(t=>t.is_active);
   const { data: subjects } = useSuspenseQuery(subjectsQuery);
   const { data: classSubjects } = useSuspenseQuery(classSubjectsQuery);
   const qc = useQueryClient();
@@ -104,11 +107,13 @@ function ClassesPage() {
     mutationFn: async (row: Partial<ClassRow>) => {
       const name = (row.name ?? "").trim().toUpperCase();
       if (!name) throw new Error("Class name is required.");
+      if(row.associate_teacher_id&&row.associate_teacher_id===row.class_teacher_id)throw Error("Choose different class and associate teachers.");
       const payload = {
         name,
         group_type: (row.group_type ?? "Junior") as ClassRow["group_type"],
         stream: (row.stream ?? "General").trim() || "General",
         class_teacher_id: row.class_teacher_id || null,
+        associate_teacher_id: row.associate_teacher_id || null,
         display_order: Number(row.display_order) || 0,
       };
       if (row.id) {
@@ -166,7 +171,7 @@ function ClassesPage() {
       qc.invalidateQueries({ queryKey: ["class_subjects"] });
       setMappingDialogOpen(false);
       setEditingMapping(null);
-      toast.success("Subject mapping saved");
+      toast.success("Subject allocation saved");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -178,14 +183,14 @@ function ClassesPage() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["class_subjects"] });
-      toast.success("Subject mapping removed");
+      toast.success("Subject allocation removed");
     },
     onError: (e: Error) => toast.error(e.message),
   });
 
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-8">
-      <header className="flex items-center justify-between gap-4">
+    <div className="p-2 sm:p-4 lg:p-6 max-w-7xl mx-auto space-y-8">
+      <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Classes</h1>
           <p className="text-muted-foreground mt-1">{classes.length} classes across 3 groups</p>
@@ -208,7 +213,7 @@ function ClassesPage() {
           <ClassDialog
             editing={editingClass}
             setEditing={setEditingClass}
-            teachers={teachers}
+            teachers={activeTeachers}
             onSave={(row) => saveClass.mutate(row)}
             saving={saveClass.isPending}
           />
@@ -238,13 +243,13 @@ function ClassesPage() {
                     </div>
                     <div className="text-sm text-muted-foreground">
                       <div>Stream: {c.stream}</div>
-                      <div>Teacher: {ct?.code ?? "-"}</div>
+                      <div>Class teacher: {ct?.code ?? "-"}</div><div>Associate: {c.associate_teacher_id?teacherById.get(c.associate_teacher_id)?.code??"—":"—"}</div>
                       <div>Subjects: {count}</div>
                     </div>
                     <div className="flex justify-end gap-1">
                       <Button size="sm" variant="outline" onClick={() => setSelectedClassId(c.id)}>
                         <BookOpen className="h-3.5 w-3.5 mr-1" />
-                        Map
+                        Subjects
                       </Button>
                       <Button
                         size="icon"
@@ -262,7 +267,7 @@ function ClassesPage() {
                         variant="ghost"
                         onClick={() => {
                           if (
-                            confirm(`Delete ${c.name}? Its subject mappings will also be removed.`)
+                            confirm(`Delete ${c.name} and its subject allocations?`)
                           )
                             removeClass.mutate(c.id);
                         }}
@@ -282,9 +287,9 @@ function ClassesPage() {
       <Card className="p-5 space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h2 className="text-xl font-semibold">Class Subject Period Mapping</h2>
+            <h2 className="text-xl font-semibold">Subject allocation</h2>
             <p className="text-sm text-muted-foreground">
-              Set weekly periods and teachers used by the generator.
+              Assign teachers and weekly periods.
             </p>
           </div>
           <div className="flex gap-2">
@@ -322,7 +327,7 @@ function ClassesPage() {
                 editing={editingMapping}
                 setEditing={setEditingMapping}
                 subjects={subjects}
-                teachers={teachers}
+                teachers={activeTeachers}
                 onSave={(row) => saveMapping.mutate(row)}
                 saving={saveMapping.isPending}
               />
@@ -475,6 +480,7 @@ function ClassDialog({
             </SelectContent>
           </Select>
         </div>
+        <div className="col-span-2"><Label>Associate Class Teacher</Label><Select value={editing.associate_teacher_id??NO_TEACHER} onValueChange={v=>set("associate_teacher_id",v===NO_TEACHER?null:v)}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value={NO_TEACHER}>No associate</SelectItem>{teachers.filter(t=>t.id!==editing.class_teacher_id).map(t=><SelectItem key={t.id} value={t.id}>{t.code} - {t.full_name}</SelectItem>)}</SelectContent></Select></div>
       </div>
       <DialogFooter>
         <Button onClick={() => onSave(editing)} disabled={saving}>

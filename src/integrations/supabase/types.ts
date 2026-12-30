@@ -92,7 +92,9 @@ export type Database = {
       };
       classes: {
         Row: {
+          is_active: boolean;
           class_teacher_id: string | null;
+          associate_teacher_id: string | null;
           display_order: number;
           group_type: Database["public"]["Enums"]["class_group"];
           id: string;
@@ -100,7 +102,9 @@ export type Database = {
           stream: string;
         };
         Insert: {
+          is_active?: boolean;
           class_teacher_id?: string | null;
+          associate_teacher_id?: string | null;
           display_order?: number;
           group_type: Database["public"]["Enums"]["class_group"];
           id?: string;
@@ -108,7 +112,9 @@ export type Database = {
           stream?: string;
         };
         Update: {
+          is_active?: boolean;
           class_teacher_id?: string | null;
+          associate_teacher_id?: string | null;
           display_order?: number;
           group_type?: Database["public"]["Enums"]["class_group"];
           id?: string;
@@ -127,6 +133,7 @@ export type Database = {
       };
       subjects: {
         Row: {
+          is_active: boolean;
           applicable_groups: string[];
           id: string;
           is_parallel: boolean;
@@ -135,6 +142,7 @@ export type Database = {
           subject_type: Database["public"]["Enums"]["subject_type"];
         };
         Insert: {
+          is_active?: boolean;
           applicable_groups?: string[];
           id?: string;
           is_parallel?: boolean;
@@ -143,6 +151,7 @@ export type Database = {
           subject_type?: Database["public"]["Enums"]["subject_type"];
         };
         Update: {
+          is_active?: boolean;
           applicable_groups?: string[];
           id?: string;
           is_parallel?: boolean;
@@ -289,6 +298,17 @@ export type Database = {
           },
         ];
       };
+      schedule_versions: {
+        Row: {
+          id: string; academic_year_id: string; created_by: string; created_at: string;
+          published_at: string | null; horizon_start: string; horizon_end: string;
+          master_revision: string; base_published_id: string | null; status: "draft" | "published" | "archived";
+          snapshot: Json; result: Json;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       workload_tracker: {
         Row: {
           academic_year_id: string;
@@ -336,6 +356,13 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      export_school_backup: { Args: Record<string, never>; Returns: Json };
+      reset_school_data: { Args: { p_scope: string; p_confirmation: string; p_backup: Json }; Returns: undefined };
+      get_schedule_master: { Args: { p_year: string }; Returns: Json };
+      get_published_schedule: { Args: { p_year: string }; Returns: Json };
+      save_schedule_draft: { Args: { p_year: string; p_actor: string; p_revision: string;
+        p_previous: string | null; p_snapshot: Json; p_result: Json }; Returns: string };
+      publish_schedule_draft: { Args: { p_version: string; p_actor: string }; Returns: string };
       import_school_data: { Args: { draft: Json }; Returns: Json };
       school_role: { Args: Record<string, never>; Returns: string | null };
     };
@@ -474,3 +501,4 @@ export const Constants = {
     },
   },
 } as const;
+

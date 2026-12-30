@@ -884,3 +884,60 @@ export async function saveDirectory(d: DirectoryDraft) {
   if (error) throw new Error(error.message);
   return { teachers: teachers.length, classes: newClasses.length };
 }
+
+
+// Detailed historical timetable imports are distinct from directory-only imports.
+export async function readHistoricalImport(files: File[]) {
+  const { default: ExcelJS } = await import("exceljs");
+  const { parseHistoricalRows } = await import("./historical-import");
+  let timetable: unknown[][] | undefined, roster: unknown[][] | undefined;
+  for (const file of files) {
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await file.arrayBuffer());
+    for (const sheet of book.worksheets) {
+      const name = normalizeSpaces(sheet.name).toUpperCase();
+      if (name !== "CLASS TT" && !["SHOT CUT NAMES OF STAFF","SHORT CUT NAMES OF STAFF"].includes(name)) continue;
+      // Some workbooks include the same roster twice; identical copies are safe.
+      const rows = Array.from({length:sheet.rowCount}, (_,i)=>Array.from({length:sheet.columnCount},(_,j)=>cellText(sheet.getCell(i+1,j+1).value)));
+      const same = (a: unknown[][] | undefined) => !a || JSON.stringify(a) === JSON.stringify(rows);
+      if (name === "CLASS TT") {
+        if (!same(timetable)) throw Error("Select one class timetable workbook at a time.");
+        timetable = rows;
+      } else {
+        if (!same(roster)) throw Error("Select one staff short-code workbook at a time.");
+        roster = rows;
+      }
+    }
+  }
+  if (!timetable) return null;
+  if (!roster) throw Error("Select both the CLASS TT workbook and the staff short-code workbook together.");
+  return parseHistoricalRows({timetable,roster});
+}
+
+export async function saveHistoricalImport(d: import("./historical-import").HistoricalDraft, useUploadedRoster: boolean) {
+  const { historicalErrors } = await import("./historical-import");
+  const errors = historicalErrors(d);
+  if (errors.length) throw Error(errors.join(" "));
+  const [staff,subjects] = await Promise.all([supabase.from("teachers").select("*"),supabase.from("subjects").select("*")]);
+  if (staff.error || subjects.error) throw Error(staff.error?.message ?? subjects.error?.message);
+  const existing = new Map(staff.data.map(t=>[t.code,t]));
+  const teachers = d.teachers.map(t=>{
+    const old=existing.get(t.code);
+    return {...old,code:t.code,full_name:t.full_name.trim(),designation:t.designation,
+      category:categoryFromDesignation(t.designation),subject:t.subjects.join("; "),is_active:true,
+      max_main_periods:36,max_remedial:5,max_evening:4};
+  });
+  const draft = {teachers,classes:d.classes.map(c=>({...c,group_type:classGroup(c.name),stream:classStream(c.name),display_order:classOrder(c.name)})),
+    subjects:d.subjects.map(name=>subjects.data.find(s=>s.name===name) ?? makeSubject(name)),mappings:d.mappings,warnings:d.warnings,
+    replace_curriculum:true,use_uploaded_roster:useUploadedRoster};
+  const {data,error}=await supabase.rpc("import_school_data",{draft:JSON.parse(JSON.stringify(draft))});
+  if (error) throw Error(error.message);
+  return data as unknown as ImportResult;
+}
+
+export async function saveStandardImport(d: import("./standard-import").StandardDraft,useRoster:boolean):Promise<ImportResult>{
+ const {standardErrors}=await import("./standard-import");const errors=standardErrors(d);if(errors.length)throw Error(errors.join("; "));
+ // Directory-only class updates must not accidentally remove existing class teachers.
+ if(!d.replace_curriculum&&d.classes.length){const {data,error}=await supabase.from("classes").select("name,class_teacher_id");if(error)throw Error(error.message);const existing=new Set(data.filter(c=>c.class_teacher_id).map(c=>c.name));if(d.classes.some(c=>existing.has(c.name)&&!c.class_teacher_code))throw Error("Supply the current class teacher code for existing assigned classes.");}
+ const {data,error}=await supabase.rpc("import_school_data",{draft:JSON.parse(JSON.stringify({...d,use_uploaded_roster:d.replace_curriculum&&useRoster}))});if(error)throw Error(error.message);return data as unknown as ImportResult;
+}

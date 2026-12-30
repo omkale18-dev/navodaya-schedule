@@ -33,3 +33,19 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+
+# Python scheduling engine
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local synthetic acceptance inputs/results
+/synthetic-school.json
+/website-test-plan.json
+
+# Private school reference workbooks and local acceptance outputs
+/reference/
+/historical-test-review.json
+/historical-test-seed.sql
+/historical-test-plan.json

@@ -1,201 +1,231 @@
+import { friendlyError } from "@/lib/friendly-error";
 import { createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  classesQuery,
-  teachersQuery,
-  subjectsQuery,
-  classSubjectsQuery,
-  getOrCreateActiveYear,
-} from "@/lib/queries";
-import {
-  generateTimetable,
-  type ClassRow,
-  type ClassSubject,
-  type Subject,
-  type Teacher,
-} from "@/lib/generator";
-import { supabase } from "@/integrations/supabase/client";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
-import { Wand2, CheckCircle2, AlertTriangle } from "lucide-react";
-import { useState } from "react";
 import { toast } from "sonner";
+import { Wand2, ShieldCheck, AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
+import { academicYearsQuery, teachersQuery, classesQuery, scheduleVersionsQuery, readScheduleVersion, publishedScheduleQuery } from "@/lib/queries";
+import { prepareSchedulePlan, generateScheduleDraft, generateMonthDraft, publishScheduleDraft, reviewImportedPlan } from "@/lib/scheduling.functions";
+import { nextMonday, refreshGradePools, type Plan, type Assignment, type SolveResult } from "@/lib/schedule-plan";
+import { preflight, teachingDates, refreshSmartRemedial, type PlanIssue } from "@/lib/plan-editor";
+import { ScheduleReport, ScheduleDownload } from "@/components/ScheduleReport";
+import { SubstitutionPanel } from "@/components/SubstitutionPanel";
+import { monthWeeks } from "@/lib/monthly-operations";
+import { ScheduleSetup, field } from "@/components/ScheduleSetup";
 
 export const Route = createFileRoute("/generate")({
-  loader: ({ context }) => {
-    context.queryClient.ensureQueryData(classesQuery);
-    context.queryClient.ensureQueryData(teachersQuery);
-    context.queryClient.ensureQueryData(subjectsQuery);
-    context.queryClient.ensureQueryData(classSubjectsQuery);
+  loader: async ({ context }) => {
+    await Promise.all([context.queryClient.ensureQueryData(academicYearsQuery), context.queryClient.ensureQueryData(teachersQuery), context.queryClient.ensureQueryData(classesQuery)]);
   },
+  validateSearch: (s:Record<string,unknown>): {version?:string}=>({version:typeof s.version==="string"?s.version:undefined}),
   component: GeneratePage,
 });
-
+const steps = ["Setup","Staff","Curriculum","Activities","Review","Results"] as const;
+const sectionStep = {staff:1,classes:2,activities:3} as const;
+type Review = { id: string; status: string; result: SolveResult; start: string; end: string };
 function GeneratePage() {
-  const { data: classes } = useSuspenseQuery(classesQuery);
+  const {version:requestedVersion}=Route.useSearch();
+  const { data: years } = useSuspenseQuery(academicYearsQuery);
   const { data: teachers } = useSuspenseQuery(teachersQuery);
-  const { data: subjects } = useSuspenseQuery(subjectsQuery);
-  const { data: classSubjects } = useSuspenseQuery(classSubjectsQuery);
+  const { data: classes } = useSuspenseQuery(classesQuery);
+  const active = years.find(y => y.is_active);
+  const versions = useQuery(scheduleVersionsQuery(active?.id ?? null));
+  const published=useQuery(publishedScheduleQuery(active?.id??null));
   const qc = useQueryClient();
-
-  const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [result, setResult] = useState<null | {
-    placed: number;
-    unassigned: number;
-    log: string[];
-    yearId: string;
-  }>(null);
-
-  async function run() {
-    setRunning(true);
-    setProgress(10);
-    setResult(null);
+  const prepare = useServerFn(prepareSchedulePlan), generate = useServerFn(generateScheduleDraft), publish = useServerFn(publishScheduleDraft), importPlan = useServerFn(reviewImportedPlan);
+  const generateMonth = useServerFn(generateMonthDraft);
+  const [month,setMonth]=useState(()=>nextMonday().slice(0,7));
+  const [dutyScope,setDutyScope]=useState<"month"|"week">("month");
+  const [monthReviewed,setMonthReviewed]=useState(false);
+  const monthRange=useMemo(()=>{try{return monthWeeks(month);}catch{return null;}},[month]);
+  const [allowOffSupervision,setAllowOffSupervision]=useState(false);
+  const [yearLabel,setYearLabel]=useState("");
+  const [monday,setMonday] = useState(nextMonday);
+  const [plan,setPlan] = useState<Plan|null>(null);
+  const [revision,setRevision] = useState("");
+  const [publishedId,setPublishedId] = useState<string|null>(null);
+  const [warnings,setWarnings] = useState<string[]>([]);
+  const [reviewed,setReviewed] = useState(false);
+  const [busy,setBusy] = useState("");
+  const [review,setReview] = useState<Review|null>(null);
+  const [failure,setFailure] = useState("");
+  const [approvePublish,setApprovePublish] = useState(false);
+  const [dirty,setDirty] = useState(false);
+  const [step,setStep] = useState(0);
+  const [technical,setTechnical] = useState("");
+  useEffect(()=>{if(requestedVersion)void openVersion(requestedVersion);},[requestedVersion]);
+  const teacherNames = useMemo(()=>Object.fromEntries(teachers.map(t=>[t.id,t.code+" — "+t.full_name])),[teachers]);
+  const classNames = useMemo(()=>Object.fromEntries(classes.map(c=>[c.id,c.name])),[classes]);
+  const issues=useMemo(()=>plan&&!plan.operations_month?preflight(plan):[],[plan]);
+  const issueText=(x:PlanIssue)=>Object.entries(teacherNames).reduce((s,[id,name])=>s.replaceAll(id,name),x.message);
+  const edit=(fn:(p:Plan)=>void)=>{
+    if(!plan||busy)return;
+    try { const copy=structuredClone(plan);fn(copy);refreshSmartRemedial(copy);refreshGradePools(copy);setPlan(copy);setReviewed(false);setApprovePublish(false);setDirty(true);setFailure(""); }
+    catch(e){setFailure(friendlyError(e instanceof Error?e:"Unable to update plan."));}
+  };
+  const acceptPlan=(p:Plan)=>{setPlan(p);setReviewed(false);setApprovePublish(false);setTechnical("");};
+  async function createPlan(mode:"routine"|"operations"="routine") {
+    if(!active)return;
+    if(plan&&dirty&&!window.confirm("Replace unsaved changes?"))return;
+    setBusy("Preparing plan…");setFailure("");
     try {
-      if (
-        classSubjects.some(
-          (row) =>
-            Array.isArray(row.allocations) &&
-            (row.allocations.length > 1 ||
-              row.allocations.some(
-                (a) => a && typeof a === "object" && "parallel_group" in a && a.parallel_group,
-              )),
-        )
-      ) {
-        throw new Error(
-          "Imported shared-teacher or parallel assignments are saved. Generation for these rules requires the Phase 4 scheduling engine.",
-        );
-      }
-      const yearId = await getOrCreateActiveYear();
-      setProgress(25);
-      // Run generator in microtask so UI can paint
-      await new Promise((r) => setTimeout(r, 50));
-      const out = generateTimetable(
-        classes as ClassRow[],
-        teachers as Teacher[],
-        subjects as Subject[],
-        {
-          seed: Date.now() & 0xffff,
-          attempts: 30,
-          classSubjects: classSubjects as ClassSubject[],
-        },
-      );
-      setProgress(60);
-
-      // Wipe existing slots for this year
-      await supabase.from("timetable_slots").delete().eq("academic_year_id", yearId);
-      setProgress(75);
-
-      // Insert in chunks
-      const rows = out.slots.map((s) => ({
-        academic_year_id: yearId,
-        class_id: s.class_id || null,
-        day: s.day,
-        period_number: s.period_number,
-        subject_id: s.subject_id,
-        teacher_id: s.teacher_id,
-        slot_type: s.slot_type,
-        is_break: s.is_break,
-        notes: s.notes ?? null,
-        parallel_teacher_id: s.parallel_teacher_id ?? null,
-      }));
-      for (let i = 0; i < rows.length; i += 200) {
-        const { error } = await supabase.from("timetable_slots").insert(rows.slice(i, i + 200));
-        if (error) throw error;
-      }
-      await supabase
-        .from("academic_years")
-        .update({ generated_date: new Date().toISOString() })
-        .eq("id", yearId);
-
-      // Refresh workload tracker
-      await supabase.from("workload_tracker").delete().eq("academic_year_id", yearId);
-      const wl = Object.entries(out.workload).map(([teacher_id, w]) => ({
-        academic_year_id: yearId,
-        teacher_id,
-        main_used: w.main,
-        remedial_used: w.remedial,
-        evening_used: w.evening,
-      }));
-      if (wl.length) await supabase.from("workload_tracker").insert(wl);
-
-      setProgress(100);
-      setResult({
-        placed: out.slots.filter((s) => s.slot_type === "main").length,
-        unassigned: out.unassigned.length,
-        log: out.log,
-        yearId,
-      });
-      qc.invalidateQueries();
-      toast.success("Timetable generated");
-    } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Generation failed");
-    } finally {
-      setRunning(false);
-    }
+      const out=await prepare({data:{year:active.id,monday,mode,allowOffSupervision:mode==="operations"&&allowOffSupervision}});
+      acceptPlan(out.plan);setRevision(out.revision);setPublishedId(out.publishedId);setWarnings(out.warnings);
+      setReview(null);setDirty(true);setStep(mode==="operations"?4:1);
+    } catch(e){setFailure(friendlyError(e instanceof Error?e:"Plan preparation failed."));}
+    finally{setBusy("");}
   }
-
-  return (
-    <div className="p-8 max-w-3xl mx-auto">
-      <header className="mb-6">
-        <h1 className="text-3xl font-semibold tracking-tight">Generate Timetable</h1>
-        <p className="text-muted-foreground mt-1">
-          Constraint-based scheduler with conflict resolution
-        </p>
-      </header>
-
-      <Card className="p-6 space-y-4">
-        <div className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
-          <div>
-            <div className="text-muted-foreground">Classes</div>
-            <div className="text-2xl font-semibold">{classes.length}</div>
-          </div>
-          <div>
-            <div className="text-muted-foreground">Teachers</div>
-            <div className="text-2xl font-semibold">{teachers.length}</div>
-          </div>
-          <div>
-            <div className="text-muted-foreground">Subjects</div>
-            <div className="text-2xl font-semibold">{subjects.length}</div>
-          </div>
-          <div>
-            <div className="text-muted-foreground">Mappings</div>
-            <div className="text-2xl font-semibold">{classSubjects.length}</div>
-          </div>
+  async function runMonth(){
+    if(!active||!monthReviewed||!monthRange)return;
+    if(plan&&dirty&&!window.confirm("Replace unsaved changes?"))return;
+    setBusy("Generating monthly duties. Keep this page open.");setFailure("");
+    try{
+      const out=await generateMonth({data:{year:active.id,month,allowOffSupervision,reviewed:true}});
+      setDirty(false);
+      await qc.invalidateQueries({queryKey:["schedule-versions"]});
+      // Read the single atomic saved version rather than rebuilding any report.
+      const d=await readScheduleVersion(out.id);
+      acceptPlan(d.snapshot);setRevision(d.master_revision);setPublishedId(d.base_published_id);
+      setReview({id:d.id,status:d.status,result:d.result,start:d.horizon_start,end:d.horizon_end});
+      setStep(5);setMonthReviewed(false);toast.success("Monthly draft saved.");
+    }catch(e){setFailure(friendlyError(e instanceof Error?e:"Monthly generation failed. Existing schedule unchanged."));}
+    finally{setBusy("");}
+  }
+  async function run() {
+    if(!active||!reviewed||!plan||issues.length)return;
+    setBusy(plan.planning_mode==="routine"?"Generating regular timetable. Keep this page open.":"Generating timetable…");setFailure("");setApprovePublish(false);
+    try {
+      const out=await generate({data:{year:active.id,planText:JSON.stringify(plan),revision,publishedId,reviewed}});
+      if(!out.id){setFailure(friendlyError(out.message));return;}
+      const dates=plan.calendar.map(d=>d.id).sort();
+      setReview({id:out.id,status:"draft",result:out.result,start:dates[0],end:dates.at(-1)!});setDirty(false);setStep(5);
+      await qc.invalidateQueries({queryKey:["schedule-versions"]});toast.success("Draft saved. Not finalized.");
+    }catch(e){setFailure(friendlyError(e instanceof Error?e:"Generation failed; existing timetable unchanged."));}
+    finally{setBusy("");}
+  }
+  async function openVersion(id:string) {
+    if(plan&&dirty&&!window.confirm("Discard unsaved changes?"))return;
+    setBusy("Loading schedule…");setFailure("");
+    try {
+      const d=await readScheduleVersion(id);
+      acceptPlan(d.snapshot);setRevision(d.master_revision);setPublishedId(d.status==="published"?d.id:d.base_published_id);
+      setMonday(teachingDates(d.snapshot)[0]??nextMonday());
+      setReview({id:d.id,status:d.status,result:d.result,start:d.horizon_start,end:d.horizon_end});setDirty(false);setStep(5);
+      setWarnings(["Saved plan. If school records or the published schedule have changed, prepare from current records."]);
+    }catch(e){setFailure(friendlyError(e instanceof Error?e:"Could not load version."));}
+    finally{setBusy("");}
+  }
+  async function doPublish() {
+    if(!review||review.status!=="draft"||!approvePublish||dirty)return;
+    setBusy("Finalizing timetable…");setFailure("");
+    try {
+      await publish({data:{id:review.id}});
+      setReview({...review,status:"published"});setApprovePublish(false);setPublishedId(review.id);
+      await qc.invalidateQueries();toast.success("Timetable finalized. Previous version saved.");
+    }catch(e){setFailure(friendlyError(e instanceof Error?e:"Publish failed; existing schedule unchanged."));}
+    finally{setBusy("");}
+  }
+  function lock(a:Assignment) {
+    if(!plan?.activities.some(x=>x.id===a.activity)) {setFailure("This assignment no longer matches the edited plan. Regenerate first.");return;}
+    edit(p=>{p.locked??=[];if(!p.locked.some(l=>l.activity===a.activity&&l.teacher===a.teacher&&l.date===a.date&&l.start===a.start))p.locked.push({activity:a.activity,teacher:a.teacher,date:a.date,start:a.start});});
+    toast.success("Locked for next generation.");
+  }
+  function lockOff(a:SolveResult["weekly_off"][number]) {
+    edit(p=>{p.locked_weekly_off=(p.locked_weekly_off??[]).filter(l=>!(l.teacher===a.teacher&&l.duty_date===a.duty_date));p.locked_weekly_off.push(a);});
+    toast.success("Weekly off locked for next generation.");
+  }
+  async function applyTechnical(){
+    if(!active||!plan||!technical.trim())return;
+    setBusy("Validating imported plan…");setFailure("");
+    try{
+      const result=await importPlan({data:{year:active.id,planText:technical,revision,publishedId}});
+      acceptPlan(result);setDirty(true);toast.success("Plan imported. Review the forms before generating.");
+    }catch(e){setFailure(friendlyError(e instanceof Error?e:"Invalid plan."));}
+    finally{setBusy("");}
+  }
+  const dates=plan?teachingDates(plan):[];
+  return <div className="p-2 sm:p-4 lg:p-6 max-w-7xl mx-auto space-y-5">
+    <header><h1 className="text-3xl font-semibold tracking-tight">Generate timetable</h1><p className="text-muted-foreground mt-1">Create timetables and plan duties.</p></header>
+    {!active&&<Card className="p-4 space-y-2"><h2 className="font-semibold">Set academic year</h2><p className="text-sm text-muted-foreground">Choose the academic year for the imported school records.</p><input className={field} value={yearLabel} placeholder="YYYY-YY" onChange={e=>setYearLabel(e.target.value)}/><Button disabled={!/^\d{4}-\d{2}$/.test(yearLabel)||!!busy} onClick={async()=>{setBusy("Setting academic year…");try{const {supabase}=await import("@/integrations/supabase/client");const {error}=await supabase.from("academic_years").insert({year_label:yearLabel,is_active:true});if(error)throw error;await qc.invalidateQueries({queryKey:["academic_years"]});}catch(e){setFailure(friendlyError(e instanceof Error?e:"Could not set academic year."));}finally{setBusy("");}}}>Set academic year</Button></Card>}
+    <nav aria-label="Scheduling steps" className="flex flex-wrap gap-2">{steps.map((s,i)=><Button key={s} size="sm" variant={step===i?"default":"outline"} aria-current={step===i?"step":undefined} disabled={!!busy||(i>0&&!plan)||(i===5&&!review)||(plan?.planning_mode==="operations"&&i>=1&&(i<=3||!!plan.operations_month&&i===4))} onClick={()=>{setStep(i);setFailure("");}}>{i+1}. {s}</Button>)}</nav>
+    {failure&&<Card role="alert" className="p-4 border-destructive text-sm flex gap-2"><AlertTriangle className="h-5 w-5 shrink-0"/>{failure}</Card>}
+    {busy&&<Card className="p-4 text-sm flex items-center gap-3" role="status"><span className="size-5 shrink-0 rounded-full border-2 border-primary/25 border-t-primary motion-safe:animate-spin" aria-hidden="true"/>{busy}</Card>}
+    {step===0&&<div className="space-y-4">
+      <div className="grid md:grid-cols-2 gap-4">
+        <Card className="p-5 space-y-3 border-t-4 border-t-primary/60"><h2 className="font-semibold text-lg">Regular timetable</h2>
+          <p className="text-sm text-muted-foreground">Create the regular Monday–Saturday timetable. It repeats each week.</p>
+          <Button disabled={!active||!!busy} onClick={()=>createPlan("routine")}>Prepare regular timetable</Button>
+          {published.data?.result.schedule_kind==="routine"||published.data?.routine?<p className="text-sm text-emerald-600">Regular timetable published.</p>:null}
+        </Card>
+        <Card id="weekly-duties" className="p-5 space-y-3 border-t-4 border-t-[#9b8868]"><h2 className="font-semibold text-lg">Monthly duties & weekly offs</h2>
+          <p className="text-sm text-muted-foreground">Plan MOD, Sunday duties, weekly offs and substitutes. Lessons stay the same.</p>
+          <div className="flex gap-2"><Button size="sm" variant={dutyScope==="month"?"default":"outline"} disabled={!!busy} onClick={()=>{setDutyScope("month");setMonthReviewed(false);}}>Monthly</Button><Button size="sm" variant={dutyScope==="week"?"default":"outline"} disabled={!!busy} onClick={()=>setDutyScope("week")}>Single week</Button></div>
+          {dutyScope==="month"?<><label className="text-sm">Select month<input className={field+" block mt-1"} type="month" value={month} disabled={!!busy} onChange={e=>{setMonth(e.target.value);setMonthReviewed(false);}}/></label>
+          {monthRange&&<p className="text-xs text-muted-foreground">{monthRange.mondays.length} complete duty weeks · {monthRange.start} – {monthRange.end}. Includes full duty weeks. Finalized weeks are reused.</p>}</>:<label className="text-sm">Teaching week starts Monday<input className={field+" block mt-1"} type="date" value={monday} onChange={e=>setMonday(e.target.value)}/></label>}
+          {!(published.data?.result.schedule_kind==="routine"||published.data?.routine)&&<p className="text-sm text-amber-700">Finalize the regular timetable first.</p>}
+          <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={allowOffSupervision} onChange={e=>{setAllowOffSupervision(e.target.checked);setMonthReviewed(false);}} disabled={!!busy}/><span>Allow supervised revision for weekly offs if no qualified teacher is available. Not for practicals. Review before finalizing.</span></label>
+          {dutyScope==="month"?<><label className="flex gap-2 text-sm items-start"><input type="checkbox" checked={monthReviewed} disabled={!!busy} onChange={e=>setMonthReviewed(e.target.checked)}/>Confirm use of the current timetable and duty details.</label><Button disabled={!active||!!busy||!monthReviewed||!monthRange||!(published.data?.result.schedule_kind==="routine"||published.data?.routine)} onClick={runMonth}>Generate monthly duties</Button></>:<Button disabled={!active||!!busy||!(published.data?.result.schedule_kind==="routine"||published.data?.routine)} onClick={()=>createPlan("operations")}>Prepare weekly duties</Button>}
+        </Card>
+      </div>
+      {active&&published.data?.result.schedule_kind==="operations"&&<SubstitutionPanel key={published.data.id} year={active.id} version={published.data} onDraft={id=>{void qc.invalidateQueries({queryKey:["schedule-versions"]});void openVersion(id);}}/>}
+      <Card className="p-5"><label className="text-sm">Version history<select className={field+" block mt-1"} value="" disabled={!!busy} onChange={e=>{if(e.target.value)void openVersion(e.target.value);}}><option value="">Open saved version…</option>{versions.data?.map(v=><option key={v.id} value={v.id}>{v.status} · {v.horizon_start} – {v.horizon_end} · {new Date(v.created_at).toLocaleDateString()}</option>)}</select></label>
+      {versions.isError&&<p className="text-sm text-destructive">Cannot load saved timetables.</p>}</Card>
+    </div>}
+    {plan&&step>0&&step<5&&<Card className="p-5 space-y-4">
+      <div className="flex justify-between gap-2 flex-wrap text-xs text-muted-foreground"><span>{plan.planning_mode==="routine"?"Monday–Saturday · recurring pattern":dates[0]+" – "+dates.at(-1)+" · "+dates.length+" teaching days"}</span><span>{dirty?"Unsaved setup":"Saved version"}</span></div>
+      {step<4&&<fieldset disabled={!!busy} className="space-y-4 min-w-0"><ScheduleSetup plan={plan} edit={edit} teacherNames={teacherNames} classNames={classNames} section={(["staff","classes","activities"] as const)[step-1]}/></fieldset>}
+      {step===4&&<>
+        <h2 className="font-semibold text-lg">Review before generation</h2>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">{[
+          ["Class requirements",plan.activities.filter(a=>a.kind==="class").length],
+          ["Remedial sessions",(plan.choice_sets??[]).filter(c=>plan.activities.some(a=>a.kind==="remedial"&&c.activities.includes(a.id))).length+plan.activities.filter(a=>a.kind==="remedial"&&a.min_count>0).length],
+          ["Evening groups",plan.activities.filter(a=>a.kind==="evening").length],
+          ["MOD days",plan.activities.filter(a=>a.kind==="mod").length],
+          ["Holiday duty roles",plan.activities.filter(a=>a.kind==="holiday_duty").length],
+          ["Locks",(plan.locked?.length??0)+(plan.locked_weekly_off?.length??0)]
+        ].map(([name,n])=><div key={name} className="border rounded-md p-3"><div className="text-2xl font-semibold">{n}</div><div className="text-xs text-muted-foreground">{name}</div></div>)}</div>
+        {warnings.length>0&&<details className="border rounded-md p-3"><summary className="cursor-pointer text-sm font-medium">Setup notes ({warnings.length})</summary><ul className="text-sm mt-2 list-disc pl-5 space-y-1">{warnings.map((w,i)=><li key={i}>{w}</li>)}</ul></details>}
+        {issues.length>0?<div className="border border-destructive rounded-md p-3 space-y-2"><h3 className="font-semibold text-sm text-destructive">{issues.length} issues to fix</h3>{(["staff","classes","activities"] as const).map(section=>{const xs=issues.filter(x=>x.section===section);return xs.length>0&&<details key={section} open><summary className="cursor-pointer text-sm capitalize">{steps[sectionStep[section]]} ({xs.length})</summary><ul className="list-disc pl-5 text-sm max-h-48 overflow-y-auto">{xs.map(x=><li key={x.message}>{issueText(x)}</li>)}</ul><Button size="sm" variant="outline" className="mt-2" onClick={()=>setStep(sectionStep[section])}>Fix {steps[sectionStep[section]].toLowerCase()}</Button></details>;})}</div>:<p className="flex gap-2 text-sm items-center"><ShieldCheck className="text-emerald-600 h-5 w-5"/>Details checked. Ready to generate.</p>}
+        <p className="text-sm text-muted-foreground">Hard rules: six class periods per teacher per day, at most three consecutive teaching periods, {plan.policy?.demanding_mode==="consecutive"?"at most three consecutive demanding academic periods per student group":"at most three demanding subjects per class per day"}, school recess rules, and at most two compensatory weekly offs per day.</p>
+        {plan.planning_mode!=="operations"&&<details className="border rounded-md p-3"><summary className="cursor-pointer font-medium text-sm">Technical options (exceptional plans)</summary>
+          <div className="space-y-2 mt-3"><Button variant="outline" size="sm" onClick={()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([JSON.stringify(plan,null,2)],{type:"application/json"}));a.href=url;a.download="schedule-plan.json";a.click();URL.revokeObjectURL(url);}}>Export plan JSON</Button>
+            <Button variant="outline" size="sm" className="ml-2" onClick={()=>setTechnical(JSON.stringify(plan,null,2))}>Load JSON into editor</Button>
+            <label className="block text-xs">Import file<input className="block" type="file" accept=".json,application/json" onChange={async e=>{const f=e.target.files?.[0];if(f){if(f.size>1800000){toast.error("Plan too large");return;}setTechnical(await f.text());}}}/></label>
+            <textarea aria-label="Technical plan JSON" className="w-full border rounded p-2 font-mono text-xs min-h-48" value={technical} onChange={e=>setTechnical(e.target.value)} spellCheck={false}/><Button size="sm" variant="outline" disabled={!!busy||!technical.trim()} onClick={applyTechnical}>Validate and apply JSON</Button></div>
+        </details>}
+        <label className="flex gap-2 items-start text-sm"><input type="checkbox" className="mt-1" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>{plan.planning_mode==="operations"?"I have checked the timetable and duty details.":"I have checked teachers, subjects, periods, practicals and duties."}</label>
+        <Button disabled={!reviewed||issues.length>0||!!busy||!active} onClick={run}><Wand2 className="h-4 w-4 mr-1"/>Generate draft</Button>
+      </>}
+      <div className="flex justify-between pt-3 border-t"><Button variant="outline" disabled={!!busy} onClick={()=>setStep(n=>plan.planning_mode==="operations"?0:n-1)}><ChevronLeft className="h-4 w-4"/>Back</Button>{step<4&&<Button disabled={!!busy} onClick={()=>setStep(n=>n+1)}>Continue<ChevronRight className="h-4 w-4"/></Button>}</div>
+    </Card>}
+    {step===5&&review&&<div className="space-y-4"><Card className="p-5 space-y-3">
+      <div className="flex flex-wrap justify-between items-center gap-2"><div><h2 className="font-semibold text-lg flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-emerald-600"/>{review.status==="published"?"Published schedule":review.status==="archived"?"Archived schedule":"Verified draft"}</h2><p className="text-sm text-muted-foreground">{review.result.schedule_kind==="routine"?"Regular Monday–Saturday timetable":(review.result.operations_month?review.result.operations_month+" · ":"")+review.start+" – "+review.end} · {review.result.status.toLowerCase()}</p></div><ScheduleDownload result={review.result} start={review.start} end={review.end} status={review.status} yearLabel={active?.year_label}/></div>
+      <div className="flex flex-wrap gap-5 text-sm"><span><strong>{review.result.assignments.length}</strong> assignments</span><span><strong>{review.result.weekly_off.length}</strong> weekly offs</span><span><strong>{review.result.assignments.filter(a=>a.kind==="class").reduce((n,a)=>n+a.period_count,0)}</strong> teaching periods</span></div>
+      {review.result.assignments.some(a=>a.replaced_teacher&&a.subject&&a.mode==="supervise")&&<div className="rounded border border-amber-500 p-3 text-sm"><strong>{review.result.assignments.filter(a=>a.replaced_teacher&&a.subject&&a.mode==="supervise").length} supervised revision cover sessions.</strong> Revision only, not new teaching. Review these sessions and arrange missed lessons.</div>}
+      {review.result.quality&&<div className="border rounded-lg p-4 space-y-3">
+        <h3 className="font-semibold">Educational quality checks</h3>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+          <div><div className="text-muted-foreground">Exact class requirements</div><strong>{review.result.quality.class_requirements}</strong></div>
+          <div><div className="text-muted-foreground">Permanent class–subject teachers</div><strong>{review.result.quality.lead_assignments}</strong></div>
+          <div><div className="text-muted-foreground">Same-slot daily requirements</div><strong>{review.result.quality.core_daily_requirements}</strong></div>
+          {review.result.quality.daily_requirements!==undefined&&<div><div className="text-muted-foreground">Total daily subject requirements</div><strong>{review.result.quality.daily_requirements}</strong></div>}
+          <div><div className="text-muted-foreground">Longest demanding run</div><strong>{review.result.quality.max_demanding_run} periods</strong></div>
+          <div><div className="text-muted-foreground">Peak demanding periods / day</div><strong>{review.result.quality.max_daily_demanding??"—"}</strong></div>
+          <div><div className="text-muted-foreground">Supervised remedial</div><strong>{review.result.quality.supervised_remedial}</strong></div>
+          <div><div className="text-muted-foreground">Remedial teaching</div><strong>{review.result.quality.teaching_remedial}</strong></div>
+          <div><div className="text-muted-foreground">Approved grade-exception periods</div><strong>{review.result.quality.grade_exceptions}</strong></div>
+          <div><div className="text-muted-foreground">Heavy teacher-days</div><strong>{review.result.quality.heavy_teacher_days}</strong></div>
         </div>
-
-        <Button onClick={run} disabled={running} size="lg" className="w-full">
-          <Wand2 className="h-4 w-4" /> {running ? "Generating..." : "Generate Timetable"}
-        </Button>
-
-        {running && <Progress value={progress} />}
-
-        {result && (
-          <div className="space-y-3 pt-2">
-            <div className="flex items-center gap-2 text-sm">
-              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-              Placed <strong>{result.placed}</strong> main periods.
-            </div>
-            {result.unassigned > 0 && (
-              <div className="flex items-center gap-2 text-sm text-amber-600">
-                <AlertTriangle className="h-4 w-4" />
-                {result.unassigned} slots could not be assigned.
-              </div>
-            )}
-            {result.log.length > 0 && (
-              <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer">Log ({result.log.length})</summary>
-                <ul className="mt-2 space-y-1 pl-4 list-disc">
-                  {result.log.slice(0, 50).map((l, i) => (
-                    <li key={i}>{l}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
-          </div>
-        )}
-      </Card>
-    </div>
-  );
+        <p className="text-xs text-muted-foreground">Review teacher workload and subject allocation before finalizing.</p>
+      </div>}
+      {review.result.schedule_kind==="routine"&&!review.result.quality&&review.status==="draft"&&<p className="text-sm text-destructive">This draft is outdated. Generate a new timetable.</p>}
+      {dirty&&<p className="text-sm text-destructive">Details have changed. Generate again before finalizing.</p>}
+      <div className="flex gap-2 flex-wrap">{plan?.planning_mode!=="operations"&&<Button variant="outline" disabled={!!busy} onClick={()=>setStep(4)}>Review / regenerate</Button>}<Button variant="outline" disabled={!!busy} onClick={()=>setStep(0)}>Back to schedule management</Button></div>
+      {review.status==="draft"&&<><label className="flex gap-2 text-sm items-start"><input type="checkbox" className="mt-1" disabled={dirty||!!busy} checked={approvePublish} onChange={e=>setApprovePublish(e.target.checked)}/>{review.result.schedule_kind==="routine"?"Approve this regular timetable. Generate weekly duties separately afterward.":"Approve this dated schedule, including duties and any substitutions. The regular timetable remains unchanged."} Previous versions are retained.</label><Button disabled={dirty||!approvePublish||!!busy||(review.result.schedule_kind==="routine"&&!review.result.quality)} onClick={doPublish}>Publish selected draft</Button></>}
+    </Card><ScheduleReport result={review.result} onLock={review.status==="draft"&&!busy&&plan?.planning_mode!=="operations"?lock:undefined} onLockOff={review.status==="draft"&&!busy&&plan?.planning_mode!=="operations"?lockOff:undefined}/>
+</div>}
+  </div>;
 }

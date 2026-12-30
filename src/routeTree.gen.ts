@@ -14,6 +14,7 @@ import { Route as TimetableRouteImport } from './routes/timetable'
 import { Route as TeachersRouteImport } from './routes/teachers'
 import { Route as SubjectsRouteImport } from './routes/subjects'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as OperationsRouteImport } from './routes/operations'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ImportRouteImport } from './routes/import'
 import { Route as GenerateRouteImport } from './routes/generate'
@@ -44,6 +45,11 @@ const SubjectsRoute = SubjectsRouteImport.update({
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OperationsRoute = OperationsRouteImport.update({
+  id: '/operations',
+  path: '/operations',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -84,6 +90,7 @@ export interface FileRoutesByFullPath {
   '/generate': typeof GenerateRoute
   '/import': typeof ImportRoute
   '/login': typeof LoginRoute
+  '/operations': typeof OperationsRoute
   '/reset-password': typeof ResetPasswordRoute
   '/subjects': typeof SubjectsRoute
   '/teachers': typeof TeachersRoute
@@ -97,6 +104,7 @@ export interface FileRoutesByTo {
   '/generate': typeof GenerateRoute
   '/import': typeof ImportRoute
   '/login': typeof LoginRoute
+  '/operations': typeof OperationsRoute
   '/reset-password': typeof ResetPasswordRoute
   '/subjects': typeof SubjectsRoute
   '/teachers': typeof TeachersRoute
@@ -111,6 +119,7 @@ export interface FileRoutesById {
   '/generate': typeof GenerateRoute
   '/import': typeof ImportRoute
   '/login': typeof LoginRoute
+  '/operations': typeof OperationsRoute
   '/reset-password': typeof ResetPasswordRoute
   '/subjects': typeof SubjectsRoute
   '/teachers': typeof TeachersRoute
@@ -126,6 +135,7 @@ export interface FileRouteTypes {
     | '/generate'
     | '/import'
     | '/login'
+    | '/operations'
     | '/reset-password'
     | '/subjects'
     | '/teachers'
@@ -139,6 +149,7 @@ export interface FileRouteTypes {
     | '/generate'
     | '/import'
     | '/login'
+    | '/operations'
     | '/reset-password'
     | '/subjects'
     | '/teachers'
@@ -152,6 +163,7 @@ export interface FileRouteTypes {
     | '/generate'
     | '/import'
     | '/login'
+    | '/operations'
     | '/reset-password'
     | '/subjects'
     | '/teachers'
@@ -166,6 +178,7 @@ export interface RootRouteChildren {
   GenerateRoute: typeof GenerateRoute
   ImportRoute: typeof ImportRoute
   LoginRoute: typeof LoginRoute
+  OperationsRoute: typeof OperationsRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SubjectsRoute: typeof SubjectsRoute
   TeachersRoute: typeof TeachersRoute
@@ -208,6 +221,13 @@ declare module '@tanstack/react-router' {
       path: '/reset-password'
       fullPath: '/reset-password'
       preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/operations': {
+      id: '/operations'
+      path: '/operations'
+      fullPath: '/operations'
+      preLoaderRoute: typeof OperationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -262,6 +282,7 @@ const rootRouteChildren: RootRouteChildren = {
   GenerateRoute: GenerateRoute,
   ImportRoute: ImportRoute,
   LoginRoute: LoginRoute,
+  OperationsRoute: OperationsRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SubjectsRoute: SubjectsRoute,
   TeachersRoute: TeachersRoute,

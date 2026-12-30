@@ -35,7 +35,7 @@ function NotFoundComponent() {
   );
 }
 
-function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
+function ErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
   console.error(error);
   const router = useRouter();
 
@@ -73,7 +73,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   ssr: false,
-  beforeLoad: async ({ location }) => {
+  beforeLoad: async ({ location }): Promise<{ access: Awaited<ReturnType<typeof getSchoolAccess>> | null }> => {
     if (typeof window !== "undefined" && location.pathname !== "/reset-password") {
       const fragment = new URLSearchParams(window.location.hash.slice(1));
       if (fragment.get("type") === "recovery") {
@@ -85,7 +85,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     if (!access) throw redirect({ to: "/login" });
     if (
       access.role !== "admin" &&
-      ["/teachers", "/classes", "/subjects", "/import", "/generate"].includes(location.pathname)
+      ["/teachers", "/classes", "/subjects", "/import", "/generate", "/operations"].includes(location.pathname)
     ) {
       throw redirect({ to: "/" });
     }
@@ -141,3 +141,4 @@ function RootComponent() {
     </QueryClientProvider>
   );
 }
+

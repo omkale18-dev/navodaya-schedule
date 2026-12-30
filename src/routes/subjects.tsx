@@ -107,8 +107,8 @@ function SubjectsPage() {
   });
 
   return (
-    <div className="p-8 max-w-7xl mx-auto">
-      <header className="mb-6 flex items-center justify-between gap-4">
+    <div className="p-2 sm:p-4 lg:p-6 max-w-7xl mx-auto">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Subjects</h1>
           <p className="text-muted-foreground mt-1">{subjects.length} subjects in catalog</p>

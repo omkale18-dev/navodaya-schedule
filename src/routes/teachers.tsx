@@ -65,10 +65,13 @@ function TeachersPage() {
   const { data: teachers } = useSuspenseQuery(teachersQuery);
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
+  const [showInactive, setShowInactive] = useState(false);
+  const activeCount = teachers.filter(t=>t.is_active).length;
   const [editing, setEditing] = useState<Partial<Teacher> | null>(null);
   const [open, setOpen] = useState(false);
 
   const filtered = teachers.filter((t) => {
+    if (!showInactive && !t.is_active) return false;
     const s = search.toLowerCase();
     return (
       t.full_name.toLowerCase().includes(s) ||
@@ -130,11 +133,11 @@ function TeachersPage() {
   });
 
   return (
-    <div className="p-8 max-w-7xl mx-auto">
-      <header className="mb-6 flex items-center justify-between gap-4">
+    <div className="p-2 sm:p-4 lg:p-6 max-w-7xl mx-auto">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Teachers</h1>
-          <p className="text-muted-foreground mt-1">{teachers.length} staff members</p>
+          <p className="text-muted-foreground mt-1">{activeCount} active staff members</p>
         </div>
         <Dialog
           open={open}
@@ -158,8 +161,10 @@ function TeachersPage() {
         </Dialog>
       </header>
 
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-5">{[{label:"Total teachers",value:teachers.length,tone:"stat-sage"},{label:"Active teachers",value:activeCount,tone:"stat-leaf"},{label:"Inactive teachers",value:teachers.length-activeCount,tone:"stat-sand"}].map(item=><Card key={item.label} className={item.tone+" p-4 border-0 shadow-none"}><div className="text-2xl font-semibold tabular-nums">{item.value}</div><div className="text-sm">{item.label}</div></Card>)}</div>
+      <label className="flex items-center gap-2 text-sm mb-3"><input type="checkbox" checked={showInactive} onChange={e=>setShowInactive(e.target.checked)}/> Show archived/inactive staff ({teachers.length-activeCount})</label>
       <Input
-        placeholder="Search by name, code, designation, subject..."
+        placeholder="Search teachers..."
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         className="mb-4 max-w-md"
@@ -188,7 +193,7 @@ function TeachersPage() {
                 <tr key={t.id} className="border-t hover:bg-muted/30">
                   <td className="px-3 py-2 text-muted-foreground">{t.serial_no}</td>
                   <td className="px-3 py-2 font-mono font-medium">{t.code}</td>
-                  <td className="px-3 py-2">{t.full_name}</td>
+                  <td className="px-3 py-2 font-medium">{t.full_name}</td>
                   <td className="px-3 py-2 text-muted-foreground">{t.designation}</td>
                   <td className="px-3 py-2">{t.subject}</td>
                   <td className="px-3 py-2">
