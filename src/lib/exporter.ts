@@ -1,5 +1,5 @@
 // 6-sheet Excel exporter for JNV Satara timetable
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
 import { DAYS, PERIODS_PER_DAY, type SlotAssignment, type Teacher, type ClassRow, type Subject } from "./generator";
 
 const SCHOOL_HEADER = [
@@ -148,6 +148,7 @@ function createWorksheet(workbook: ExcelJS.Workbook, name: string, rows: any[][]
 }
 
 export async function exportTimetableXlsx(input: ExportInput): Promise<Blob> {
+  const { default: ExcelJS } = await import("exceljs");
   const wb = new ExcelJS.Workbook();
   const sheets: [string, any[][]][] = [
     ["Class Timetable", buildClassSheets(input)],
